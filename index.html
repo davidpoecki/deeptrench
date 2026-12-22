@@ -1,0 +1,1092 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Deep Trench</title>
+<style>
+/* Farbwelt: Wärmebildkamera. --accent wandert mit dem Kontostand von kalt nach heiß. */
+@property --accent { syntax: '<color>'; inherits: true; initial-value: #7d9bff; }
+
+:root {
+  --accent: #7d9bff;
+  --ink: #f3f1fb;
+  --ink-2: #b3b0c9;
+  --ink-3: #7f7c99;
+  --up: #2fe39b;
+  --down: #ff4a63;
+  --panel: rgba(9, 8, 20, .86);
+  --ui: "Bahnschrift", "DIN Alternate", "Roboto Condensed", "Arial Narrow", system-ui, sans-serif;
+  --meme: Impact, "Haettenschweiler", "Anton", "Arial Narrow Bold", sans-serif;
+  transition: --accent 1.4s ease-out;
+}
+:root[data-phase="1"] { --accent: #ff5c9e; }
+:root[data-phase="2"] { --accent: #ff9d3c; }
+:root[data-phase="3"] { --accent: #ffe37a; }
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { height: 100%; overflow: hidden; background: #05050f; color: var(--ink); }
+body { font: 400 14px/1.35 var(--ui); font-variant-numeric: tabular-nums; -webkit-user-select: none; user-select: none; }
+button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+ul, ol { list-style: none; }
+[hidden] { display: none !important; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+#gl, #fx { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+#gl { z-index: 0; }
+#fx { z-index: 4; pointer-events: none; }
+
+/* ---------- Bühne ---------- */
+#world { position: fixed; inset: 0; z-index: 1; perspective: 1400px; }
+#ui {
+  position: absolute; inset: 0; display: grid; gap: 3px; padding: 3px;
+  grid-template-columns: 256px minmax(0, 1fr) 78px 290px;
+  grid-template-rows: 48px minmax(0, 1fr) 150px 32px;
+  grid-template-areas: "top top top top" "scan stage heat side" "scan eq eq side" "tape tape tape tape";
+  transform-style: preserve-3d; will-change: transform;
+}
+#ui.hidden { visibility: hidden; }
+.panel { background: var(--panel); overflow: hidden; will-change: transform; min-width: 0; min-height: 0; position: relative; }
+.panel h2 { font-size: 13px; font-weight: 400; color: var(--ink-2); }
+
+#p-top { grid-area: top; display: flex; align-items: center; gap: 18px; padding: 0 8px 0 16px; }
+#p-scan { grid-area: scan; display: flex; flex-direction: column; }
+#p-stage { grid-area: stage; display: flex; flex-direction: column; background: rgba(9, 8, 20, .66); }
+#p-heat { grid-area: heat; display: flex; padding: 18px 0 18px 14px; gap: 9px; }
+#p-side { grid-area: side; display: flex; flex-direction: column; padding: 12px 16px 0; }
+#p-eq { grid-area: eq; display: flex; flex-direction: column; padding: 10px 0 0; }
+#p-eq h2 { padding: 0 16px; }
+#p-tape { grid-area: tape; display: flex; align-items: center; }
+
+.logo { font: 400 23px/1 var(--meme); letter-spacing: .02em; white-space: nowrap; }
+.phase { font-size: 16px; font-weight: 700; color: var(--accent); overflow: hidden; }
+.phase span { display: block; white-space: nowrap; }
+.sim { font-size: 12px; color: var(--ink-2); border: 1px solid #4b4863; padding: 2px 8px; border-radius: 2px; }
+.ctrl { margin-left: auto; display: flex; align-items: center; gap: 4px; }
+.seg { display: flex; margin-right: 8px; }
+.seg button { min-width: 40px; height: 32px; color: var(--ink-2); border-bottom: 2px solid transparent; }
+.seg button:hover, .ico:hover { color: var(--ink); background: rgba(255, 255, 255, .07); }
+.seg button[aria-pressed="true"] { color: var(--ink); border-color: var(--accent); }
+.ico { width: 36px; height: 36px; display: grid; place-items: center; color: var(--ink-2); }
+.ico svg { width: 21px; height: 21px; fill: currentColor; }
+.i-play, .i-off { display: none; }
+.paused .i-play, .muted .i-off { display: inline; }
+.paused .i-pause, .muted .i-on { display: none; }
+
+/* ---------- Scanner ---------- */
+#p-scan h2 { padding: 12px 14px 10px; display: flex; justify-content: space-between; }
+.scanwrap { flex: 1; min-height: 0; overflow: hidden; position: relative; }
+.row { height: 50px; display: grid; grid-template-columns: 34px 1fr auto; gap: 10px; align-items: center; padding: 0 14px; }
+.row b { display: block; font-size: 15px; line-height: 1.15; }
+.row small { color: var(--ink-3); font-size: 12px; }
+.row .r { text-align: right; line-height: 1.2; }
+.row .r em { display: block; font-style: normal; font-size: 13px; }
+.ava { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; font-size: 20px; line-height: 1; background: hsl(var(--h, 230) 55% 30%); flex: none; }
+.up { color: var(--up); } .down { color: var(--down); }
+#reticle { position: absolute; left: 4px; right: 4px; top: 0; height: 50px; opacity: 0; pointer-events: none; will-change: transform; }
+#reticle::before, #reticle::after, #reticle i::before, #reticle i::after { content: ""; position: absolute; width: 13px; height: 13px; border: solid var(--accent); border-width: 3px 0 0 3px; left: 0; top: 0; }
+#reticle::after { left: auto; right: 0; transform: rotate(90deg); }
+#reticle i::before { top: auto; bottom: 0; transform: rotate(-90deg); }
+#reticle i::after { left: auto; right: 0; top: auto; bottom: 0; transform: rotate(180deg); }
+.fly { position: fixed; z-index: 5; pointer-events: none; width: 34px; height: 34px; }
+
+/* ---------- Guthaben ---------- */
+.hero { display: flex; align-items: flex-end; justify-content: space-between; gap: 20px; padding: 12px 20px 0; }
+.roll { --d: clamp(58px, min(14vh, 9vw), 150px); display: flex; align-items: baseline; font-size: var(--d); font-weight: 700; font-stretch: condensed; line-height: 1; height: 1.02em; transform-origin: 0 80%; will-change: transform; color: var(--rollc, var(--ink)); }
+.roll .col { width: .5em; height: 1em; overflow: hidden; position: relative; transition: width .5s cubic-bezier(.2, 1.4, .4, 1), opacity .3s; -webkit-mask: linear-gradient(transparent, #000 14%, #000 88%, transparent); mask: linear-gradient(transparent, #000 14%, #000 88%, transparent); align-self: flex-start; }
+.roll .col.off, .roll .sep.off { width: 0; opacity: 0; }
+.roll .strip { display: block; will-change: transform; }
+.roll .strip span { display: block; height: 1em; line-height: 1em; text-align: center; }
+.roll .sep { align-self: flex-start; line-height: 1em; width: .2em; text-align: center; transition: width .5s, opacity .3s; overflow: hidden; }
+.roll .c { font-size: .44em; margin-top: .16em; }
+.roll .eur { align-self: flex-start; font-size: .44em; margin: .16em 0 0 .3em; line-height: 1em; }
+.gain { text-align: right; padding-bottom: .4em; white-space: nowrap; }
+#mult { font-size: clamp(30px, 6vh, 58px); font-weight: 700; font-stretch: condensed; line-height: 1; color: var(--accent); }
+#profit { font-size: 18px; margin-top: 5px; color: var(--ink-2); }
+.coinbar { display: flex; align-items: center; gap: 10px; padding: 8px 20px 4px; height: 50px; white-space: nowrap; opacity: 0; }
+.coinbar b { font-size: 21px; }
+#coinName { color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+#coinMc { margin-left: auto; font-size: 17px; }
+#status { min-width: 8.5em; text-align: center; font-size: 14px; padding: 4px 10px; background: rgba(255, 255, 255, .08); }
+#status.live { background: var(--accent); color: #0a0814; font-weight: 700; }
+.cv { flex: 1; min-height: 0; position: relative; }
+.cv canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.tip { position: absolute; top: 0; left: 0; pointer-events: none; background: #16142a; border: 1px solid #3c3958; padding: 5px 9px; font-size: 13px; white-space: nowrap; opacity: 0; }
+
+/* ---------- Thermoskala ---------- */
+.bar { width: 14px; position: relative; background: linear-gradient(0deg, #2a1f9c, #7a1a8c 24%, #e0305a 50%, #ff8a1f 72%, #ffd84a 90%, #fffbe6); }
+.cold { position: absolute; inset: 0; background: #1a1830; transform-origin: 0 0; }
+.mark { position: absolute; left: -5px; right: -5px; height: 4px; margin-bottom: -2px; background: #fff; bottom: 0; }
+.ticks { position: relative; flex: 1; font-size: 12px; color: var(--ink-3); }
+.ticks span { position: absolute; white-space: nowrap; transform: translateY(50%); transition: color .4s; }
+.ticks span.hit { color: var(--ink); }
+
+/* ---------- Position und Trades ---------- */
+#pos { padding: 4px 0 14px; }
+.pnl { font-size: 46px; font-weight: 700; font-stretch: condensed; line-height: 1.15; will-change: transform; transform-origin: 0 50%; }
+#pos.empty .pnl { color: var(--ink-3); }
+.pnlbar { height: 6px; background: #232038; position: relative; margin: 4px 0 12px; }
+.pnlbar::after { content: ""; position: absolute; left: 25%; top: -3px; bottom: -3px; width: 2px; background: var(--ink-2); }
+.pnlbar i { position: absolute; top: 0; bottom: 0; left: 25%; width: 100%; transform-origin: 0 0; transform: scaleX(0); background: var(--up); }
+#pos dl { display: grid; gap: 5px; }
+#pos dl div { display: flex; justify-content: space-between; }
+#pos dt { color: var(--ink-2); }
+.h-log { border-top: 1px solid #2b2843; padding: 12px 0 6px; display: flex; justify-content: space-between; }
+#log { flex: 1; min-height: 0; overflow: hidden; perspective: 600px; }
+#log li { display: grid; grid-template-columns: 28px 1fr auto; gap: 9px; align-items: center; height: 42px; transform-origin: 50% 0; }
+#log .ava { width: 28px; height: 28px; font-size: 16px; }
+#log .r { text-align: right; line-height: 1.2; }
+#log small { display: block; color: var(--ink-2); font-size: 12px; }
+
+/* ---------- Laufband ---------- */
+.tape { display: flex; white-space: nowrap; will-change: transform; animation: tape 46s linear infinite; }
+.tape span { padding: 0 18px; color: var(--ink-2); }
+.tape em { font-style: normal; margin-left: 6px; }
+@keyframes tape { to { transform: translateX(-50%); } }
+:root[data-phase="2"] .tape, :root[data-phase="3"] .tape { animation-duration: 24s; }
+
+/* ---------- Einblendungen ---------- */
+#callouts { position: fixed; inset: 0; z-index: 3; pointer-events: none; perspective: 900px; }
+.co { position: absolute; left: var(--x, 50%); top: var(--y, 52%); width: max-content; max-width: 94vw; translate: -50% -50%; text-align: center; }
+.co .m { font: 400 clamp(54px, min(17vh, 11vw), 190px)/.95 var(--meme); color: #fff; text-transform: uppercase; letter-spacing: -.005em; white-space: nowrap; }
+.co .m span { display: inline-block; white-space: pre; -webkit-text-stroke: .075em #000; paint-order: stroke fill; }
+.co.win .m { text-shadow: .035em .04em 0 var(--up), .08em .09em 0 #000; }
+.co.big .m { text-shadow: .03em .035em 0 #ffd84a, .06em .07em 0 #ff8a1f, .09em .105em 0 #e0305a, .12em .14em 0 #7a1a8c; }
+.co.loss .m { text-shadow: .035em .04em 0 var(--down), .08em .09em 0 #000; }
+.co.small .m { font-size: clamp(34px, 8vh, 84px); }
+.co .s { display: inline-block; margin-top: .3em; background: #fff; color: #0a0814; font: 700 clamp(18px, 3.2vh, 34px)/1 var(--ui); padding: .32em .6em; }
+
+#bands { position: fixed; inset: 0; z-index: 5; pointer-events: none; }
+#bands div { position: absolute; left: 0; right: 0; overflow: hidden; display: flex; align-items: center; will-change: transform; }
+#bands p { font: 400 15.500vh/1 var(--meme); white-space: pre; text-transform: uppercase; will-change: transform; color: #0a0814; }
+.lbox { position: fixed; left: 0; right: 0; height: 9vh; background: #000; z-index: 4; transition: transform .7s cubic-bezier(.2, .9, .2, 1); pointer-events: none; }
+.lbox.t { top: 0; transform: translateY(-101%); } .lbox.b { bottom: 0; transform: translateY(101%); }
+.cine .lbox { transform: none; }
+
+/* ---------- Start ---------- */
+#start { position: fixed; inset: 0; z-index: 6; display: flex; align-items: flex-end; padding: 0 clamp(20px, 6vw, 110px) clamp(24px, 7vh, 80px); }
+.s-in { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 14px 60px; align-items: end; }
+#start h1 { font: 400 clamp(34px, 5vw, 68px)/1 var(--meme); text-transform: uppercase; }
+#start p { font-size: clamp(16px, 1.5vw, 21px); color: var(--ink-2); max-width: 34em; grid-row: 2; text-wrap: pretty; }
+.go { grid-row: 1 / span 2; grid-column: 2; display: flex; flex-direction: column; align-items: center; gap: 12px; }
+#bCalm { font-size: 14px; color: var(--ink-2); text-decoration: underline; text-underline-offset: 3px; padding: 4px; }
+#bCalm:hover { color: var(--ink); }
+#bStart { font: 400 clamp(38px, 5vw, 72px)/1 var(--meme); text-transform: uppercase; color: #0a0814; padding: .34em 1em .3em; background: linear-gradient(90deg, #ff5c9e, #ff8a1f 25%, #ffd84a 50%, #fffbe6 75%, #ffd84a); background-size: 300% 100%; transition: background-position .6s cubic-bezier(.2, .8, .2, 1), transform .25s cubic-bezier(.2, 1.8, .4, 1); }
+#bStart:hover { background-position: 78% 0; transform: scale(1.05); }
+#bStart:active { transform: scale(.95); }
+.keys { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px 22px; color: var(--ink-2); font-size: 13px; margin-top: 10px; }
+kbd { font: inherit; color: var(--ink); border: 1px solid #55516f; padding: 1px 6px; }
+
+/* ---------- Finale ---------- */
+#end { position: fixed; inset: 0; z-index: 6; display: flex; align-items: flex-end; justify-content: center; padding: 0 20px clamp(16px, 5vh, 56px); overflow: auto; }
+.e-in { width: min(900px, 100%); }
+.e-lead { text-align: center; font-size: clamp(18px, 2.800vh, 28px); margin-bottom: 1em; }
+.e-num { display: none; text-align: center; font: 400 22vh/1 var(--meme); }
+.no-gl .e-num { display: block; }
+.e-card { background: rgba(9, 8, 20, .9); }
+#eqEnd { display: block; width: 100%; height: clamp(110px, 22vh, 210px); }
+#eStats { display: grid; grid-template-columns: repeat(5, auto); justify-content: space-between; gap: 14px 24px; padding: 14px 22px; }
+#eStats dt { color: var(--ink-2); font-size: 13px; }
+#eStats dd { font-size: clamp(20px, 3vh, 29px); font-weight: 700; font-stretch: condensed; white-space: nowrap; }
+.e-foot { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; padding: 12px 22px 18px; color: var(--ink-2); }
+.e-foot div { display: flex; gap: 8px; flex-wrap: wrap; }
+.e-foot button { height: 44px; padding: 0 20px; font-size: 17px; border: 1px solid #55516f; color: var(--ink); }
+.e-foot button:hover { background: rgba(255, 255, 255, .08); }
+.e-foot .solid { background: #ffd84a; color: #0a0814; border-color: #ffd84a; font-weight: 700; }
+.e-foot .solid:hover { background: #fffbe6; }
+
+/* ---------- Kleinere Fenster ---------- */
+@media (max-width: 1180px) {
+  #ui { grid-template-columns: minmax(0, 1fr) 78px 250px; grid-template-areas: "top top top" "stage heat side" "eq eq side" "tape tape tape"; }
+  #p-scan { display: none; }
+}
+@media (max-width: 760px) {
+  #ui { grid-template-columns: minmax(0, 1fr); grid-template-rows: 48px minmax(0, 1fr) 168px 96px; grid-template-areas: "top" "stage" "side" "eq"; }
+  #p-heat, #p-tape, .logo, .phase, .h-log, #log, #bFull { display: none; }
+  #p-top { gap: 10px; padding-left: 12px; }
+  .seg { margin-right: 0; } .seg button { min-width: 34px; }
+  .hero { padding: 10px 12px 0; gap: 8px; } .roll { --d: 17vw; } #mult { font-size: 27px; } #profit { font-size: 14px; }
+  .coinbar { padding: 6px 12px; } #coinName { display: none; }
+  .pnl { font-size: 32px; } .pnlbar { margin-bottom: 8px; } #p-side { padding-top: 8px; } #pos dl { gap: 2px; }
+  .s-in { grid-template-columns: minmax(0, 1fr); } #start p { grid-row: auto; } .go { grid-row: auto; grid-column: 1; align-items: flex-start; }
+  #eStats { grid-template-columns: repeat(2, auto); }
+}
+</style>
+</head>
+<body>
+
+<canvas id="gl" aria-hidden="true"></canvas>
+
+<div id="world">
+  <main id="ui" class="hidden" aria-label="Dashboard">
+
+    <header class="panel" id="p-top">
+      <div class="logo">DEEP TRENCH</div>
+      <div class="phase"><span id="phaseName">Trenches</span></div>
+      <span class="sim" title="Alle Kurse, Coins und Beträge sind erfunden">Simulation</span>
+      <div class="ctrl">
+        <div class="seg" role="group" aria-label="Tempo">
+          <button data-speed="1" aria-pressed="true">1×</button>
+          <button data-speed="2" aria-pressed="false">2×</button>
+          <button data-speed="4" aria-pressed="false">4×</button>
+        </div>
+        <button class="ico" id="bPause" aria-label="Pause" title="Pause (Leertaste)"><svg viewBox="0 0 24 24"><path class="i-pause" d="M7 5h3.5v14H7zM13.500 5H17v14h-3.500z"/><path class="i-play" d="M8 5l11 7-11 7z"/></svg></button>
+        <button class="ico" id="bSound" aria-label="Ton" title="Ton (M)" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M4 9.500h3.500L12 5.500v13L7.500 14.500H4z"/><path class="i-on" d="M15 9q2.600 3 0 6M17.600 6.500q4.800 5.500 0 11" fill="none" stroke="currentColor" stroke-width="1.800" stroke-linecap="round"/><path class="i-off" d="M15.500 9.500l5 5m0-5l-5 5" fill="none" stroke="currentColor" stroke-width="1.800" stroke-linecap="round"/></svg></button>
+        <button class="ico" id="bFull" aria-label="Vollbild" title="Vollbild (F)"><svg viewBox="0 0 24 24"><path d="M5 9.500V5h4.500M14.500 5H19v4.500M19 14.500V19h-4.500M9.500 19H5v-4.500" fill="none" stroke="currentColor" stroke-width="1.900"/></svg></button>
+        <button class="ico" id="bRestart" aria-label="Neu starten" title="Neu starten (R)"><svg viewBox="0 0 24 24"><path d="M18.500 12a6.500 6.500 0 1 1-2-4.700M17 3.800v4h-4" fill="none" stroke="currentColor" stroke-width="1.900"/></svg></button>
+      </div>
+    </header>
+
+    <section class="panel" id="p-scan" aria-label="Neue Coins">
+      <h2>Neue Coins <span id="scanCount">0</span></h2>
+      <div class="scanwrap"><ul id="scan"></ul><div id="reticle"><i></i></div></div>
+    </section>
+
+    <section class="panel" id="p-stage" aria-label="Chart">
+      <div class="hero">
+        <div class="bal">
+          <h2>Guthaben</h2>
+          <div class="roll" id="roll" aria-hidden="true"></div>
+        </div>
+        <div class="gain">
+          <div id="mult">×1,00</div>
+          <div id="profit">+0,00 €</div>
+        </div>
+      </div>
+      <div class="coinbar" id="coinbar">
+        <span class="ava" id="coinAva"></span>
+        <b id="coinTick"></b><span id="coinName"></span>
+        <span id="coinMc"></span>
+        <span id="status"></span>
+      </div>
+      <div class="cv" id="chartBox"><canvas id="chart"></canvas><div class="tip" id="chartTip"></div></div>
+    </section>
+
+    <section class="panel" id="p-heat" aria-label="Fortschritt bis 5.000 Euro">
+      <div class="bar"><div class="cold" id="cold"></div><div class="mark" id="mark"></div></div>
+      <div class="ticks" id="ticks"></div>
+    </section>
+
+    <section class="panel" id="p-side" aria-label="Position und Trades">
+      <h2>Position</h2>
+      <div id="pos" class="empty">
+        <div class="pnl" id="pnlPct">Wartet</div>
+        <div class="pnlbar"><i id="pnlBar"></i></div>
+        <dl>
+          <div><dt>Einsatz</dt><dd id="pStake">–</dd></div>
+          <div><dt>Gewinn/Verlust</dt><dd id="pEur">–</dd></div>
+          <div><dt>Einstieg bei</dt><dd id="pEntry">–</dd></div>
+          <div><dt>Aktuell</dt><dd id="pNow">–</dd></div>
+        </dl>
+      </div>
+      <h2 class="h-log">Trades <span id="winrate"></span></h2>
+      <ol id="log"></ol>
+    </section>
+
+    <section class="panel" id="p-eq" aria-label="Kontoverlauf">
+      <h2>Kontoverlauf</h2>
+      <div class="cv" id="eqBox"><canvas id="eq"></canvas><div class="tip" id="eqTip"></div></div>
+    </section>
+
+    <div class="panel" id="p-tape" aria-hidden="true"><div class="tape" id="tape"></div></div>
+  </main>
+</div>
+
+<div id="callouts" aria-hidden="true"></div>
+<canvas id="fx" aria-hidden="true"></canvas>
+<div id="bands" aria-hidden="true"></div>
+<div class="lbox t"></div><div class="lbox b"></div>
+
+<section id="start">
+  <div class="s-in">
+    <h1>Deep Trench</h1>
+    <p>Macht aus 200 € irgendwas zwischen 2.000 € und 5.000 €. Dauert rund anderthalb Minuten und kein Cent davon ist echt.</p>
+    <div class="go"><button id="bStart"><span>Start</span></button><button id="bCalm">Ruhig starten, ohne Wackeln und Blitze</button></div>
+    <ul class="keys"><li><kbd>Leertaste</kbd> Pause</li><li><kbd>M</kbd> Ton</li><li><kbd>F</kbd> Vollbild</li><li><kbd>1</kbd> <kbd>2</kbd> <kbd>4</kbd> Tempo</li></ul>
+  </div>
+</section>
+
+<section id="end" hidden>
+  <div class="e-in">
+    <p class="e-lead" id="eLead"></p>
+    <div class="e-num" id="eNum"></div>
+    <div class="e-card">
+      <canvas id="eqEnd"></canvas>
+      <dl id="eStats"></dl>
+      <div class="e-foot"><span>Simulation, kein echtes Geld</span>
+        <div><button id="bAgain" class="solid">Nochmal</button><button id="bBack">Dashboard zeigen</button></div></div>
+    </div>
+  </div>
+</section>
+
+<div id="live" class="sr" aria-live="polite"></div>
+
+<script>
+'use strict';
+/* =====================================================================
+   Helfer
+   ===================================================================== */
+const $ = s => document.querySelector(s);
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const lerp = (a, b, t) => a + (b - a) * t;
+const rnd = (a, b) => a + Math.random() * (b - a);
+const pick = a => a[Math.random() * a.length | 0];
+const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+const gauss = () => Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(6.2832 * Math.random());
+let calm = false;                           // 'Ruhig starten' dämpft Blitze und Wackeln
+const IRON = [[0, 5, 5, 16], [.2, 34, 26, 138], [.4, 122, 26, 140], [.6, 224, 48, 90], [.78, 255, 138, 31], [.92, 255, 216, 74], [1, 255, 251, 230]];
+function iron(x, a = 1) {
+  x = clamp(x, 0, 1);
+  let i = 1; while (i < IRON.length - 1 && IRON[i][0] < x) i++;
+  const p = IRON[i - 1], q = IRON[i], t = (x - p[0]) / (q[0] - p[0]);
+  return `rgba(${lerp(p[1], q[1], t) | 0},${lerp(p[2], q[2], t) | 0},${lerp(p[3], q[3], t) | 0},${a})`;
+}
+
+/* =====================================================================
+   Uhr: alles hängt an einer Zeit, damit Pause, Tempo und Zeitlupe überall greifen
+   ===================================================================== */
+class Abort extends Error {}
+const clock = { t: 0, speed: 1, slow: 1, paused: false, timers: [], tweens: [] };
+const quiet = p => { p.catch(() => {}); return p; };
+const wait = ms => quiet(new Promise((res, rej) => clock.timers.push({ at: clock.t + ms, res, rej })));
+const ramp = (ms, fn, ease = x => x) => quiet(new Promise((res, rej) => clock.tweens.push({ t0: clock.t, ms, fn, ease, res, rej })));
+const bg = p => p.catch(e => { if (!(e instanceof Abort)) console.error(e); });
+function clockStep(dtMs) {
+  clock.t += dtMs * clock.slow;
+  for (let i = clock.tweens.length - 1; i >= 0; i--) {
+    const w = clock.tweens[i], p = clamp((clock.t - w.t0) / w.ms, 0, 1);
+    w.fn(w.ease(p));
+    if (p >= 1) { clock.tweens.splice(i, 1); w.res(); }
+  }
+  for (let i = clock.timers.length - 1; i >= 0; i--) {
+    const w = clock.timers[i];
+    if (clock.t >= w.at) { clock.timers.splice(i, 1); w.res(); }
+  }
+}
+function clockAbort() {
+  const all = [...clock.timers, ...clock.tweens];
+  clock.timers.length = clock.tweens.length = 0; clock.slow = 1;
+  all.forEach(w => w.rej(new Abort()));
+}
+const EO = 'cubic-bezier(.12,.9,.2,1)', EI = 'cubic-bezier(.7,0,.9,.3)', EB = 'cubic-bezier(.2,1.7,.35,1)';
+const running = new Set();
+function anim(el, kf, o) {
+  const { hold, ...opt } = o;
+  const a = el.animate(kf, { fill: 'both', easing: EO, ...opt });
+  a.playbackRate = clock.speed; if (clock.paused) a.pause();
+  running.add(a);
+  a.finished.then(() => { if (!hold) kill(a); }).catch(() => running.delete(a));
+  return a;
+}
+function kill(a) { running.delete(a); a.cancel(); }
+function prune() { running.forEach(a => { if (!a.effect.target.isConnected) kill(a); }); }
+
+/* =====================================================================
+   WebGL: Wärmefeld, Tunnel und Partikelschrift
+   ===================================================================== */
+const U = { heat: .06, heatT: .06, warp: 0, travel: 0, aber: 0, glitch: 0, flash: 0, pulse: 0, dim: 1, sx: .5, sy: .5, sa: 9, ph: .5, pa: 1, ps: 1 };
+let W = innerWidth, H = innerHeight, DPR = 1, quality = 1;
+
+const P = (() => {
+  const N = 11000, x = new Float32Array(N), y = new Float32Array(N), vx = new Float32Array(N), vy = new Float32Array(N),
+    tx = new Float32Array(N), ty = new Float32Array(N), sd = new Float32Array(N), al = new Float32Array(N), buf = new Float32Array(N * 5);
+  for (let i = 0; i < N; i++) { x[i] = rnd(0, W); y[i] = rnd(0, H); sd[i] = Math.random(); }
+  const st = { mode: 'ember', cx: W / 2, cy: H / 2, last: null, mx: -999, my: -999, ps: 1 };
+  const oc = document.createElement('canvas'), ox = oc.getContext('2d', { willReadFrequently: true });
+
+  function text(str, fx = .5, fy = .4, fh = .42, fw = .86) {
+    st.last = [str, fx, fy, fh, fw]; st.mode = 'text';
+    const S = 200; ox.font = `${S}px Impact, Haettenschweiler, "Arial Narrow Bold", sans-serif`;
+    const tw = Math.ceil(ox.measureText(str).width) + 8; oc.width = tw; oc.height = S * 1.15 | 0;
+    ox.font = `${S}px Impact, Haettenschweiler, "Arial Narrow Bold", sans-serif`; ox.fillStyle = '#fff'; ox.textBaseline = 'middle'; ox.fillText(str, 4, oc.height / 2);
+    const d = ox.getImageData(0, 0, tw, oc.height).data, pts = [];
+    for (let j = 0; j < oc.height; j += 2) for (let i = 0; i < tw; i += 2) if (d[(j * tw + i) * 4 + 3] > 128) pts.push(i, j);
+    const n = pts.length / 2, k = Math.min(H * fh / S, W * fw / tw), offx = W * fx - tw * k / 2, offy = H * fy - oc.height * k / 2;
+    // gleichmäßig über alle Pixel verteilen, Reihenfolge gemischt
+    st.ps = clamp(Math.sqrt(n * 4 * k * k / N) / 3.3, .8, 2.4);
+    const step = n / N, off = Math.random() * n;
+    for (let i = 0; i < N; i++) { const q = Math.floor(off + ((i * 7919) % N) * step) % n; tx[i] = offx + (pts[q * 2] + rnd(-1, 1)) * k; ty[i] = offy + (pts[q * 2 + 1] + rnd(-1, 1)) * k; }
+  }
+  function burst(pow = 1, cx = st.cx, cy = st.cy) {
+    for (let i = 0; i < N; i++) {
+      const a = Math.atan2(y[i] - cy, x[i] - cx) + rnd(-.5, .5), s = rnd(200, 2300) * pow;
+      vx[i] = Math.cos(a) * s; vy[i] = Math.sin(a) * s;
+    }
+  }
+  function step(dt) {
+    const m = st.mode, t = clock.t * .001, embers = (260 + U.heat * 1500) * quality;
+    for (let i = 0; i < N; i++) {
+      let goal = 1;
+      if (m === 'text') {
+        const k = 46 + sd[i] * 50, c = 10.5;
+        vx[i] += ((tx[i] - x[i]) * k - vx[i] * c) * dt + Math.sin(t * 3 + sd[i] * 40) * 26 * dt;
+        vy[i] += ((ty[i] - y[i]) * k - vy[i] * c) * dt + Math.cos(t * 2.6 + sd[i] * 50) * 26 * dt;
+        const dx = x[i] - st.mx, dy = y[i] - st.my, d2 = dx * dx + dy * dy;
+        if (d2 < 19600) { const f = (1 - d2 / 19600) * 9000 * dt / (Math.sqrt(d2) + 1); vx[i] += dx * f; vy[i] += dy * f; }
+      } else if (m === 'implode') {
+        const dx = st.cx - x[i], dy = st.cy - y[i], d = Math.hypot(dx, dy) + 1, f = (2600 + sd[i] * 2600) * dt / d;
+        vx[i] = (vx[i] + dx * f + dy * f * .75) * (1 - 2.4 * dt); vy[i] = (vy[i] + dy * f - dx * f * .75) * (1 - 2.4 * dt);
+      } else {                              // Glut, die nach oben steigt
+        const dr = 1 - Math.min(1, 1.9 * dt); vx[i] = vx[i] * dr + Math.sin(t + sd[i] * 60) * 14 * dt * 8; vy[i] = vy[i] * dr - (18 + sd[i] * 60) * dt * (1.5 + U.heat * 3);
+        goal = i < embers ? .75 : 0;
+        if (y[i] < -10 && Math.abs(vy[i]) < 400) { y[i] = H + 8; x[i] = Math.random() * W; }
+        if (x[i] < -20) x[i] = W + 10; else if (x[i] > W + 20) x[i] = -10;
+        if (y[i] > H + 20) y[i] = H + 8;
+      }
+      x[i] += vx[i] * dt; y[i] += vy[i] * dt;
+      al[i] += (goal - al[i]) * Math.min(1, dt * (goal ? 6 : 1.6));
+      const o = i * 5; buf[o] = x[i]; buf[o + 1] = y[i]; buf[o + 2] = sd[i]; buf[o + 3] = Math.min(1, Math.hypot(vx[i], vy[i]) / 1500); buf[o + 4] = al[i];
+    }
+  }
+  return { N, st, text, burst, step, buf, relayout() { if (st.mode === 'text' && st.last) text(...st.last); } };
+})();
+
+const GL = (() => {
+  const cv = $('#gl'), gl = cv.getContext('webgl2', { antialias: false, alpha: false, powerPreference: 'high-performance' });
+  if (!gl) { document.documentElement.classList.add('no-gl'); return null; }
+  const V = `#version 300 es
+in vec2 p;void main(){gl_Position=vec4(p,0.,1.);}`;
+  const IR = `vec3 iron(float x){x=clamp(x,0.,1.);
+ vec3 c=mix(vec3(.020,.020,.063),vec3(.133,.102,.541),smoothstep(0.,.2,x));c=mix(c,vec3(.478,.102,.549),smoothstep(.2,.4,x));
+ c=mix(c,vec3(.878,.188,.353),smoothstep(.4,.6,x));c=mix(c,vec3(1.,.541,.122),smoothstep(.6,.78,x));c=mix(c,vec3(1.,.847,.29),smoothstep(.78,.92,x));return mix(c,vec3(1.,.984,.902),smoothstep(.92,1.,x));}
+float hash(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}`;
+  const FB = `#version 300 es
+precision highp float;uniform vec2 uR;uniform float uT,uHeat,uWarp,uTravel,uPulse,uDim;out vec4 o;${IR}
+float ns(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y);}
+float fbm(vec2 p){float a=.5,s=0.;for(int i=0;i<4;i++){s+=a*ns(p);p=mat2(1.6,1.2,-1.2,1.6)*p;a*=.5;}return s;}
+void main(){vec2 uv=(gl_FragCoord.xy-.5*uR)/uR.y;float t=uT*.07;
+ vec2 q=vec2(fbm(uv*1.5+t+3.),fbm(uv*1.5-t+7.7));float f=fbm(uv*1.8+q*2.+vec2(0.,-t*2.2));
+ float v=f*.74+uHeat*.58-.13+uPulse*.07-length(uv)*.10;
+ float l=abs(fract(f*11.)-.5);float iso=1.-smoothstep(0.,fwidth(f*11.)*1.6,l);
+ float vb=v<.66?v:.66+(v-.66)*.32; // dunkles Gelb wirkt oliv, deshalb oben bei Gold-Orange deckeln
+ vec3 col=iron(vb)*(.42+.34*uHeat)+iron(v+.24)*iso*.16;
+ float r=length(uv)+1e-4,a=atan(uv.y,uv.x);vec3 tn=vec3(0.);
+ for(int k=0;k<3;k++){float N=48.+float(k)*34.;vec2 c=vec2(a*N/6.28318+floor(N*.5),.34/r+uTravel*(1.+float(k)*.35)+float(k)*9.);c.y*=.7;
+  vec2 id=floor(c),g=fract(c);float n=hash(id+float(k)*17.);float s=smoothstep(.80,1.,n)*pow(g.y,3.)*smoothstep(.5,.1,abs(g.x-.5));
+  tn+=iron(.34+.42*n*n+uHeat*.35)*s*smoothstep(.02,.45,r)*2.3;}
+ tn+=iron(.75+uHeat*.25)*exp(-r*r*50.)*.8;
+ col=mix(col,col*.25+tn,uWarp);o=vec4(col*uDim,1.);}`;
+  const VP = `#version 300 es
+in vec2 a;in vec3 b;uniform vec2 uR;uniform float uD,uPH,uPA,uPS;out vec4 c;${IR}
+void main(){gl_Position=vec4(a.x/uR.x*2.-1.,1.-a.y/uR.y*2.,0.,1.);gl_PointSize=(2.4+b.x*2.8+b.y*4.)*uD*uPS;c=vec4(iron(uPH+b.x*.28+b.y*.35),b.z*uPA);}`;
+  const FP = `#version 300 es
+precision highp float;in vec4 c;out vec4 o;void main(){float d=length(gl_PointCoord-.5)*2.;float s=smoothstep(1.,.25,d);o=vec4(c.rgb*s*c.a,1.);}`;
+  const FO = `#version 300 es
+precision highp float;uniform sampler2D uS;uniform vec2 uR;uniform vec3 uK;uniform float uAb,uFl,uG,uT;out vec4 o;${IR}
+void main(){vec2 uv=gl_FragCoord.xy/uR,as=vec2(uR.x/uR.y,1.);vec2 d=(uv-uK.xy)*as;float r=length(d)+1e-4,R=uK.z*1.7,w=exp(-pow((r-R)*8.,2.))*exp(-uK.z*2.3);
+ uv-=d/r/as*w*.10;
+ if(uG>0.){float row=floor(uv.y*28.),tt=floor(uT*22.);if(hash(vec2(row,tt))<uG*.5)uv.x+=(hash(vec2(row+3.,tt))-.5)*.22*uG;}
+ vec2 ab=(uv-.5)*(uAb*.045+w*.05);
+ vec3 c=vec3(texture(uS,uv+ab).r,texture(uS,uv).g,texture(uS,uv-ab).b);
+ c+=iron(.8)*w*.35;c=mix(c,vec3(1.,.985,.93),uFl);c*=1.-.45*dot(uv-.5,uv-.5)*(1.-uFl);
+ c+=(hash(gl_FragCoord.xy+fract(uT)*91.)-.5)*.035;o=vec4(c,1.);}`;
+  const prog = (v, f) => {
+    const p = gl.createProgram();
+    for (const [t, s] of [[gl.VERTEX_SHADER, v], [gl.FRAGMENT_SHADER, f]]) {
+      const sh = gl.createShader(t); gl.shaderSource(sh, s); gl.compileShader(sh);
+      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh));
+      gl.attachShader(p, sh);
+    }
+    gl.linkProgram(p); const u = {}, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+    for (let i = 0; i < n; i++) { const nm = gl.getActiveUniform(p, i).name; u[nm] = gl.getUniformLocation(p, nm); }
+    return { p, u };
+  };
+  const pB = prog(V, FB), pP = prog(VP, FP), pO = prog(V, FO), pC = prog(V, `#version 300 es
+precision highp float;uniform sampler2D uS;uniform vec2 uR;out vec4 o;void main(){o=texture(uS,gl_FragCoord.xy/uR);}`);
+  const quad = gl.createVertexArray(); gl.bindVertexArray(quad); gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+  for (const q of [pB, pO, pC]) { const l = gl.getAttribLocation(q.p, 'p'); gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, 2, gl.FLOAT, false, 0, 0); }
+  const pva = gl.createVertexArray(), pbo = gl.createBuffer(); gl.bindVertexArray(pva); gl.bindBuffer(gl.ARRAY_BUFFER, pbo); gl.bufferData(gl.ARRAY_BUFFER, P.buf.byteLength, gl.DYNAMIC_DRAW);
+  const la = gl.getAttribLocation(pP.p, 'a'), lb = gl.getAttribLocation(pP.p, 'b');
+  gl.enableVertexAttribArray(la); gl.vertexAttribPointer(la, 2, gl.FLOAT, false, 20, 0); gl.enableVertexAttribArray(lb); gl.vertexAttribPointer(lb, 3, gl.FLOAT, false, 20, 8);
+  const mk = () => ({ t: gl.createTexture(), f: gl.createFramebuffer(), w: 0, h: 0 }), A = mk(), B = mk();
+  const size = (o, w, h) => {
+    o.w = w; o.h = h; gl.bindTexture(gl.TEXTURE_2D, o.t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.MIRRORED_REPEAT], [gl.TEXTURE_WRAP_T, gl.MIRRORED_REPEAT]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, o.f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, o.t, 0);
+  };
+  function resize() {
+    cv.width = Math.max(2, W * DPR | 0); cv.height = Math.max(2, H * DPR | 0);
+    const s = .5 * quality; size(A, Math.max(2, cv.width * s | 0), Math.max(2, cv.height * s | 0)); size(B, cv.width, cv.height);
+  }
+  function draw(t) {
+    const w = cv.width, h = cv.height; gl.disable(gl.BLEND); gl.bindVertexArray(quad);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, A.f); gl.viewport(0, 0, A.w, A.h); gl.useProgram(pB.p);
+    gl.uniform2f(pB.u.uR, A.w, A.h); gl.uniform1f(pB.u.uT, t); gl.uniform1f(pB.u.uHeat, U.heat); gl.uniform1f(pB.u.uWarp, U.warp); gl.uniform1f(pB.u.uTravel, U.travel); gl.uniform1f(pB.u.uPulse, U.pulse); gl.uniform1f(pB.u.uDim, U.dim);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, B.f); gl.viewport(0, 0, w, h); gl.useProgram(pC.p); gl.bindTexture(gl.TEXTURE_2D, A.t); gl.uniform2f(pC.u.uR, w, h); gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.useProgram(pP.p); gl.bindVertexArray(pva); gl.bindBuffer(gl.ARRAY_BUFFER, pbo); gl.bufferSubData(gl.ARRAY_BUFFER, 0, P.buf);
+    gl.uniform2f(pP.u.uR, W, H); gl.uniform1f(pP.u.uD, DPR); gl.uniform1f(pP.u.uPH, U.ph); gl.uniform1f(pP.u.uPA, U.pa); gl.uniform1f(pP.u.uPS, U.ps); gl.drawArrays(gl.POINTS, 0, P.N);
+    gl.disable(gl.BLEND); gl.bindVertexArray(quad); gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, w, h); gl.useProgram(pO.p); gl.bindTexture(gl.TEXTURE_2D, B.t);
+    gl.uniform2f(pO.u.uR, w, h); gl.uniform3f(pO.u.uK, U.sx, 1 - U.sy, U.sa); gl.uniform1f(pO.u.uAb, U.aber); gl.uniform1f(pO.u.uFl, U.flash); gl.uniform1f(pO.u.uG, U.glitch); gl.uniform1f(pO.u.uT, t % 100);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+  return { resize, draw };
+})();
+
+/* =====================================================================
+   2D-Ebene über dem Interface: Kerzentrümmer, Münzen, Funken, Blitze, Ringe
+   ===================================================================== */
+const FX = (() => {
+  const cv = $('#fx'), c = cv.getContext('2d');
+  const sparks = [], coins = [], rings = [], debris = [], bolts = [], emo = [];
+  let dirty = false;
+  const sprites = {};                       // Emojis einmal zeichnen, danach nur noch als Bild kopieren
+  function sprite(ch) {
+    if (sprites[ch]) return sprites[ch]; const k = document.createElement('canvas'); k.width = k.height = 128; const g = k.getContext('2d');
+    g.font = '100px "Segoe UI Emoji","Apple Color Emoji",sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(ch, 64, 70); return sprites[ch] = k;
+  }
+  const coinImg = (() => {
+    const k = document.createElement('canvas'); k.width = k.height = 96; const g = k.getContext('2d');
+    g.fillStyle = '#a4560c'; g.beginPath(); g.arc(48, 48, 46, 0, 7); g.fill(); g.fillStyle = '#ffd84a'; g.beginPath(); g.arc(48, 46, 43, 0, 7); g.fill();
+    g.strokeStyle = '#e8961c'; g.lineWidth = 5; g.beginPath(); g.arc(48, 46, 34, 0, 7); g.stroke();
+    g.fillStyle = '#8a4306'; g.font = '700 50px Bahnschrift, Arial, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('€', 47, 50);
+    g.fillStyle = 'rgba(255,255,255,.55)'; g.beginPath(); g.ellipse(33, 24, 13, 5, -.6, 0, 7); g.fill(); return k;
+  })();
+  const S = {
+    sprite,
+    spark(x, y, n, o = {}) {
+      const { a = -Math.PI / 2, spread = Math.PI, v = 420, col = null, life = .7, w = 2.2, g = 500 } = o;
+      for (let i = 0; i < n && sparks.length < 1400; i++) { const an = a + rnd(-spread, spread), s = v * rnd(.25, 1); sparks.push({ x, y, vx: Math.cos(an) * s, vy: Math.sin(an) * s, l: life * rnd(.5, 1), L: life, col: col || iron(rnd(.6, 1)), w, g }); }
+    },
+    ring(x, y, col, v = 1300, w = 10, life = .7) { rings.push({ x, y, r: 6, v, col, w, l: life, L: life }); },
+    bolt(x0, y0, x1, y1, col = '#fffbe6') {
+      const pts = [[x0, y0], [x1, y1]]; let amp = Math.hypot(x1 - x0, y1 - y0) * .16;
+      for (let k = 0; k < 5; k++) { for (let i = pts.length - 1; i > 0; i--) { const a = pts[i - 1], b = pts[i]; pts.splice(i, 0, [(a[0] + b[0]) / 2 + rnd(-amp, amp), (a[1] + b[1]) / 2 + rnd(-amp, amp)]); } amp *= .52; }
+      bolts.push({ pts, col, l: .26, L: .26 });
+    },
+    // Münzen fliegen in einer Kurve zum Kontostand
+    stream(x0, y0, x1, y1, n, hit) {
+      for (let i = 0; i < n; i++) coins.push({ x: x0, y: y0, x0: x0 + rnd(-30, 30), y0: y0 + rnd(-30, 30), x1: x1 + rnd(-90, 90), y1: y1 + rnd(-20, 20), cx: (x0 + x1) / 2 + rnd(-330, 330), cy: Math.min(y0, y1) + rnd(-60, 260), t: -i * .022 - rnd(0, .05), d: rnd(.55, .85), s: rnd(15, 30), sp: rnd(6, 15), ph: rnd(0, 6), hit });
+    },
+    rain(n) { for (let i = 0; i < n; i++) coins.push({ fall: 1, x: rnd(0, W), y: rnd(-H * 1.1, -40), vx: rnd(-50, 50), vy: rnd(200, 620), s: rnd(16, 46), sp: rnd(3, 11), ph: rnd(0, 6) }); },
+    fountain(x, y, n, pow = 1) { for (let i = 0; i < n; i++) { const a = -Math.PI / 2 + rnd(-.75, .75), v = rnd(600, 1700) * pow; coins.push({ fall: 1, x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, s: rnd(16, 40), sp: rnd(5, 16), ph: rnd(0, 6) }); } },
+    emoji(ch, x, y, n, v = 700) { for (let i = 0; i < n; i++) { const a = rnd(0, 6.28); emo.push({ ch, x, y, vx: Math.cos(a) * v * rnd(.3, 1), vy: Math.sin(a) * v * rnd(.3, 1) - 250, r: 0, vr: rnd(-7, 7), s: rnd(22, 58), l: 1.6 }); } },
+    debris(o) { debris.push(o); },
+    get load() { return coins.length + debris.length; },
+    clear() { [sparks, coins, rings, debris, bolts, emo].forEach(a => a.length = 0); },
+    resize() { cv.width = W * DPR | 0; cv.height = H * DPR | 0; },
+    step(dt) {
+      if (!(sparks.length || coins.length || rings.length || debris.length || bolts.length || emo.length)) { if (dirty) { c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, cv.width, cv.height); dirty = false; } return; }
+      dirty = true; c.setTransform(DPR, 0, 0, DPR, 0, 0); c.clearRect(0, 0, W, H);
+      for (let i = debris.length - 1; i >= 0; i--) {
+        const d = debris[i]; if (d.delay > 0) d.delay -= dt; else { d.vy += d.g * dt; d.x += d.vx * dt; d.y += d.vy * dt; d.rot += d.vr * dt; if (d.fire && d.vy < 0 && Math.random() < 26 * dt) S.spark(d.x, d.y + d.h / 2, 1, { a: Math.PI / 2, spread: .4, v: 260, life: .45, g: 0 }); }
+        if (d.y > H + 260 || d.y < -2600) { debris.splice(i, 1); continue; }
+        c.save(); c.translate(d.x, d.y); c.rotate(d.rot); c.fillStyle = d.col; c.fillRect(-d.w / 2, -d.h / 2, d.w, d.h); c.fillRect(-.8, -d.h / 2 - d.wk, 1.6, d.h + d.wk * 2); c.restore();
+      }
+      for (let i = coins.length - 1; i >= 0; i--) {
+        const k = coins[i]; k.ph += k.sp * dt;
+        if (k.fall) { k.vy += 1100 * dt; k.x += k.vx * dt; k.y += k.vy * dt; if (k.y > H + 60) { coins.splice(i, 1); continue; } }
+        else {
+          k.t += dt / k.d; if (k.t < 0) continue;
+          if (k.t >= 1) { coins.splice(i, 1); k.hit && k.hit(k.x1, k.y1); continue; }
+          const e = k.t * k.t * (1.6 - .6 * k.t), q = 1 - e; k.x = q * q * k.x0 + 2 * q * e * k.cx + e * e * k.x1; k.y = q * q * k.y0 + 2 * q * e * k.cy + e * e * k.y1;
+        }
+        const sx = Math.cos(k.ph); c.save(); c.translate(k.x, k.y); c.rotate(.25 * Math.sin(k.ph * .5)); c.scale(Math.max(.12, Math.abs(sx)), 1); c.drawImage(coinImg, -k.s / 2, -k.s / 2, k.s, k.s); c.restore();
+      }
+      for (let i = emo.length - 1; i >= 0; i--) { const e = emo[i]; e.l -= dt; if (e.l <= 0) { emo.splice(i, 1); continue; } e.vy += 1000 * dt; e.x += e.vx * dt; e.y += e.vy * dt; e.r += e.vr * dt; c.save(); c.globalAlpha = Math.min(1, e.l * 2); c.translate(e.x, e.y); c.rotate(e.r); const z = e.s * 1.28; c.drawImage(sprite(e.ch), -z / 2, -z / 2, z, z); c.restore(); }
+      c.globalCompositeOperation = 'lighter'; c.lineCap = 'round';
+      for (let i = sparks.length - 1; i >= 0; i--) {
+        const s = sparks[i]; s.l -= dt; if (s.l <= 0) { sparks.splice(i, 1); continue; } s.vy += s.g * dt; s.vx *= 1 - 1.2 * dt; s.x += s.vx * dt; s.y += s.vy * dt;
+        c.globalAlpha = Math.min(1, s.l / s.L * 1.6); c.strokeStyle = s.col; c.lineWidth = s.w; c.beginPath(); c.moveTo(s.x, s.y); c.lineTo(s.x - s.vx * .032, s.y - s.vy * .032); c.stroke();
+      }
+      for (let i = rings.length - 1; i >= 0; i--) { const r = rings[i]; r.l -= dt; if (r.l <= 0) { rings.splice(i, 1); continue; } r.r += r.v * dt; const k = r.l / r.L; c.globalAlpha = k; c.strokeStyle = r.col; c.lineWidth = r.w * k + .5; c.beginPath(); c.arc(r.x, r.y, r.r, 0, 7); c.stroke(); }
+      for (let i = bolts.length - 1; i >= 0; i--) { const b = bolts[i]; b.l -= dt; if (b.l <= 0) { bolts.splice(i, 1); continue; } c.globalAlpha = b.l / b.L; for (const [w, col] of [[13, 'rgba(255,138,31,.28)'], [3, b.col]]) { c.lineWidth = w; c.strokeStyle = col; c.beginPath(); b.pts.forEach((p, j) => j ? c.lineTo(p[0], p[1]) : c.moveTo(p[0], p[1])); c.stroke(); } }
+      c.globalAlpha = 1; c.globalCompositeOperation = 'source-over';
+    }
+  };
+  return S;
+})();
+
+/* =====================================================================
+   Kamera: Wackeln, Blitz, Schockwelle
+   ===================================================================== */
+const cam = { shake: 0, tx: 0, ty: 0, rx: 0, ry: 0, mx: 0, my: 0, lastFlash: -9999 };
+function shake(v) { cam.shake = Math.min(34, cam.shake + v * (calm ? .12 : 1)); }
+function flash(v) {                          // höchstens ein heller Blitz pro halbe Sekunde
+  const n = performance.now(); if (n - cam.lastFlash < 500) return; cam.lastFlash = n; U.flash = Math.max(U.flash, v * (calm ? .2 : 1));
+}
+function shock(x, y) { U.sx = x / W; U.sy = y / H; U.sa = 0; }
+
+/* =====================================================================
+   Sound: komplett synthetisch, keine Dateien
+   ===================================================================== */
+const snd = {
+  ctx: null, on: true, level: 0, drums: false, kicks: [], step: 0, next: 0,
+  init() {
+    if (this.ctx) { this.ctx.resume(); return; }
+    const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
+    const x = this.ctx = new AC(), comp = x.createDynamicsCompressor(); comp.threshold.value = -14; comp.ratio.value = 5;
+    this.master = x.createGain(); this.master.gain.value = this.on ? .5 : 0; this.master.connect(comp); comp.connect(x.destination);
+    this.mus = x.createGain(); this.mus.gain.value = .62; this.mus.connect(this.master); this.sfx = x.createGain(); this.sfx.gain.value = .8; this.sfx.connect(this.master);
+    const dl = x.createDelay(1), fb = x.createGain(), wet = x.createGain(); dl.delayTime.value = .34; fb.gain.value = .36; wet.gain.value = .3; this.send = x.createGain(); this.send.connect(dl); dl.connect(fb); fb.connect(dl); dl.connect(wet); wet.connect(this.master);
+    const b = this.nb = x.createBuffer(1, x.sampleRate, x.sampleRate), d = b.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    this.next = x.currentTime + .05; setInterval(() => this.sched(), 40);
+  },
+  mute(m) { this.on = !m; if (this.ctx) this.master.gain.setTargetAtTime(m ? 0 : .5, this.ctx.currentTime, .03); },
+  tone(f, dur, o = {}) {
+    const x = this.ctx; if (!x) return; const { type = 'sine', vol = .3, to = null, at = 0, a = .004, lp = 0, lpTo = 0, out = this.sfx, echo = 0 } = o, t = (o.t || x.currentTime) + at;
+    const os = x.createOscillator(), g = x.createGain(); os.type = type; os.frequency.setValueAtTime(f, t); if (to) os.frequency.exponentialRampToValueAtTime(to, t + dur);
+    g.gain.setValueAtTime(.0001, t); g.gain.linearRampToValueAtTime(vol, t + a); g.gain.exponentialRampToValueAtTime(.0001, t + dur);
+    let n = os; if (lp) { const fl = x.createBiquadFilter(); fl.type = 'lowpass'; fl.Q.value = 5; fl.frequency.setValueAtTime(lp, t); if (lpTo) fl.frequency.exponentialRampToValueAtTime(lpTo, t + dur); os.connect(fl); n = fl; }
+    n.connect(g); g.connect(out); if (echo) { const e = x.createGain(); e.gain.value = echo; g.connect(e); e.connect(this.send); } os.start(t); os.stop(t + dur + .03);
+  },
+  noise(dur, o = {}) {
+    const x = this.ctx; if (!x) return; const { vol = .3, f = 2000, to = null, q = .8, type = 'bandpass', at = 0, up = false, out = this.sfx } = o, t = (o.t || x.currentTime) + at;
+    const s = x.createBufferSource(), fl = x.createBiquadFilter(), g = x.createGain(); s.buffer = this.nb; s.loop = true; fl.type = type; fl.Q.value = q; fl.frequency.setValueAtTime(f, t); if (to) fl.frequency.exponentialRampToValueAtTime(to, t + dur);
+    if (up) { g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + dur * .97); g.gain.linearRampToValueAtTime(.0001, t + dur); } else { g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(.0001, t + dur); }
+    s.connect(fl); fl.connect(g); g.connect(out); s.start(t, Math.random() * .5); s.stop(t + dur + .03);
+  },
+  tick(k) { const sc = [0, 3, 5, 7, 10], i = clamp(Math.round(k * 9) + 5, 0, 19); this.tone(174.6 * 2 ** ((sc[i % 5] + 12 * (i / 5 | 0)) / 12), .09, { type: 'triangle', vol: .13, echo: .4 }); },
+  blip() { this.tone(1250, .035, { type: 'square', vol: .045 }); },
+  lock() { this.tone(880, .07, { type: 'square', vol: .1 }); this.tone(1320, .12, { type: 'square', vol: .1, at: .07 }); },
+  buy() { this.tone(130, .3, { vol: .5, to: 48 }); this.noise(.1, { vol: .22, f: 3500 }); this.tone(523, .1, { type: 'square', vol: .07, at: .02 }); },
+  coin() { this.tone(rnd(1500, 2300), .11, { type: 'triangle', vol: .07, echo: .3 }); },
+  win(b) { [0, 3, 7, 12, 15, 19, 24].slice(0, b ? 7 : 5).forEach((n, i) => this.tone(349.2 * 2 ** (n / 12), .24, { type: 'sawtooth', lp: 3600, vol: .11, at: i * .055, echo: .5 })); },
+  loss() { this.tone(290, .65, { type: 'sawtooth', to: 58, lp: 1500, lpTo: 180, vol: .3 }); this.noise(.45, { vol: .22, f: 900, to: 110 }); },
+  boom(v = 1) { this.tone(105, 1.3, { to: 27, vol: .85 * v }); this.noise(1.1, { vol: .5 * v, f: 1500, to: 70, type: 'lowpass' }); },
+  riser(ms) { const d = ms / 1000 / clock.speed; this.noise(d, { vol: .3, f: 280, to: 7500, q: 1.6, up: true }); this.tone(110, d, { type: 'sawtooth', to: 880, lp: 500, lpTo: 5000, vol: .12, a: d * .9 }); },
+  whoosh(d = .4) { this.noise(d, { vol: .28, f: 420, to: 4200, q: 1.3 }); },
+  zap() { this.noise(.16, { vol: .3, f: 5200, to: 700, q: 3 }); },
+  sched() {
+    const x = this.ctx; if (!x || x.state !== 'running') return; const s16 = 60 / 134 / 4;
+    if (this.next < x.currentTime - .3) this.next = x.currentTime + .05;
+    while (this.next < x.currentTime + .14) { this.play(this.step++, this.next, s16); this.next += s16; }
+  },
+  play(i, t, L) {
+    const CH = [[53, 56, 60], [49, 53, 56], [56, 60, 63], [51, 55, 58]][(i >> 4) % 4], s = i % 16, lv = this.level, m = n => 440 * 2 ** ((n - 69) / 12), out = this.mus;
+    if (this.drums) {
+      if (s % 4 === 0) { this.tone(155, .24, { t, to: 43, vol: .8, out }); this.kicks.push(t); }
+      if (s % 4 === 2) this.noise(.05, { t, vol: .15, f: 8500, type: 'highpass', out });
+      if (lv > 0 && s % 8 === 4) this.noise(.14, { t, vol: .26, f: 1900, out });
+      if (lv > 1 && s % 2) this.noise(.025, { t, vol: .07, f: 9500, type: 'highpass', out });
+      if (s % 4) this.tone(m(CH[0] - 24), L * 1.4, { t, type: 'sawtooth', lp: 260 + lv * 230, lpTo: 110, vol: .3, out });
+    }
+    if (lv >= 0) {
+      const ar = [0, 1, 2, 1, 2, 0, 1, 2][s % 8]; if (this.drums || s % 2 === 0) this.tone(m(CH[ar] + (s % 8 > 4 ? 12 : 0) + (lv > 2 ? 12 : 0)), L * 1.7, { t, type: lv > 1 ? 'sawtooth' : 'square', lp: 650 + lv * 750, vol: .06, out, echo: .35 });
+      if (s === 0) CH.forEach(n => this.tone(m(n), L * 16, { t, type: 'sawtooth', a: .25, lp: 420 + lv * 300, vol: .045, out }));
+    }
+  },
+  beat() { const x = this.ctx; if (!x) return false; let b = false; while (this.kicks.length && this.kicks[0] <= x.currentTime) { this.kicks.shift(); b = true; } return b; }
+};
+
+/* =====================================================================
+   Daten und Formatierung
+   ===================================================================== */
+const START = 200, GOAL_MIN = 2150, GOAL_MAX = 4900;      // Endstand liegt immer zwischen 2.000 und 5.000
+const PHASES = ['Trenches', 'Degen', 'Wal', 'Gottmodus'], LIMITS = [0, 500, 1000, 1500];
+const COINS = [['🥙', 'KEBAP', 'Kebap mit Alles'], ['👵', 'OMA', 'Oma Gerda'], ['🍾', 'PFAND', 'Pfandflasche'], ['🥨', 'BREZL', 'Brezel Inu'], ['🐕', 'DACKL', 'Dackel mit Hut'], ['🌭', 'WURST', 'Currywurst Rot-Weiß'], ['🥒', 'GURKE', 'Gurkensalat'], ['🍞', 'TOAST', 'Toast Hawaii'], ['🦝', 'WASCH', 'Waschbär Max'], ['🐌', 'SCHNEK', 'Turboschnecke'], ['🥔', 'KNOLLE', 'Kartoffelkönig'], ['🧙', 'ZWERG', 'Gartenzwerg'], ['🚗', 'STAU', 'Stau auf der A7'], ['😴', 'SCHLAF', 'Mittagsschlaf'], ['🐦', 'TAUBE', 'Bahnhofstaube'], ['🧦', 'SOCKE', 'Socke in Sandale'], ['🧀', 'IGEL', 'Käseigel'], ['🐹', 'HAMSTR', 'Hamsterkauf'], ['🍺', 'FEIER', 'Feierabend'], ['🧾', 'BON', 'Kassenbon'], ['🦆', 'ENTE', 'Ente süß-sauer'], ['🛒', 'WAGEN', 'Einkaufswagen'], ['🥸', 'HANS', 'Hans Wurst'], ['🐸', 'TEICH', 'Teichfrosch Olaf']]
+  .map(([e, t, n], i) => ({ e, t, n, h: (i * 47 + 210) % 360 }));
+const num = (v, d = 2) => v.toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d });
+const sgn = (v, d = 2) => (v < 0 ? '−' : '+') + num(Math.abs(v), d);
+const mcf = v => v >= 1e6 ? num(v / 1e6, 2) + ' Mio. €' : num(v / 1e3, 1) + 'K €';
+const pct = m => sgn((m - 1) * 100, 0) + ' %';
+const cents = v => Math.round(v * 100) / 100;
+const heatOf = v => clamp(Math.log(v / START) / Math.log(5000 / START), 0, 1);
+
+/* =====================================================================
+   Plan: Endziel würfeln, dann Trades so gewichten, dass sie exakt dort landen
+   ===================================================================== */
+function makePlan() {                      // würfeln, bis jede Stufe einen eigenen Trade und damit ihren eigenen Übergang bekommt
+  let p; for (let i = 0; i < 600; i++) { p = drawPlan(); const at = LIMITS.slice(1).map(l => p.findIndex(t => t.to >= l)); if (at[0] < at[1] && at[1] < at[2] && at[2] < p.length - 1) break; }
+  return p;
+}
+function drawPlan() {
+  const target = cents(rnd(GOAL_MIN, GOAL_MAX)), before = Math.max(1540, target / rnd(1.5, 1.9));   // Stand vor dem letzten Trade
+  const mid = pick(['wlwWrwlwW', 'lwWwlwrWw', 'wWlwrwWlw', 'wlwrWwlWw']), seq = ['w', ...mid, 'F'];
+  const f = seq.map(k => k === 'l' ? 1 - rnd(.06, .15) : k === 'r' ? 1 - rnd(.1, .15) : 0);
+  const wt = seq.map(k => k === 'w' ? rnd(.55, 1.05) : k === 'W' ? rnd(1.5, 1.9) : 0);
+  const need = Math.log(before / START) - f.reduce((s, x) => s + (x ? Math.log(x) : 0), 0), sum = wt.reduce((a, b) => a + b);
+  const coins = [...COINS].sort(() => Math.random() - .5); let bal = START;
+  return seq.map((k, i) => {
+    const fac = f[i] || Math.exp(need * wt[i] / sum), last = i === seq.length - 1, next = last ? target : cents(bal * fac);
+    const share = k === 'F' ? (target / bal - 1) / (rnd(3.2, 5.6) - 1) : k === 'w' ? rnd(.4, .8) : k === 'l' ? rnd(.3, .55) : k === 'r' ? rnd(.2, .26) : rnd(.3, .5);
+    const stake = cents(bal * share), t = { k, last, coin: coins[i], from: bal, to: next, stake, mult: 1 + (next - bal) / stake, mc: rnd(14e3, 88e3), dur: { w: rnd(3000, 4100), l: rnd(2500, 3300), r: 3300, W: rnd(5600, 6900), F: 8200 }[k] };
+    bal = next; return t;
+  });
+}
+// Kursverlauf als Funktion 0..1 -> Multiplikator; startet bei 1, endet exakt bei t.mult
+function makePath(t) {
+  const N = 260, L = Math.log(t.mult), a = new Float32Array(N + 1), b = [0], bump = (x, c, w) => Math.exp(-(((x - c) / w) ** 2)), fr = x => x - Math.floor(x);
+  for (let i = 1; i <= N; i++) b[i] = b[i - 1] + gauss() / Math.sqrt(N);
+  const run = x => x ** 1.6, stairs = x => (Math.floor(Math.min(x, .9999) * 4) + smooth(.5, 1, fr(Math.min(x, .9999) * 4))) / 4, god = x => .14 * x + .86 * smooth(.58, .76, x), v = smooth;
+  const [shape, extra] = { w: pick([[run, () => 0], [stairs, () => 0], [x => v(.3, 1, x), x => -.2 * bump(x, .25, .12)]]), W: pick([[god, () => 0], [x => v(.34, .95, x), x => -.42 * bump(x, .26, .11)], [stairs, () => 0]]), l: pick([[x => x ** .8, x => .12 * bump(x, .22, .12)], [x => v(.5, 1, x), x => .16 * bump(x, .35, .14)]]), r: [x => v(.68, .77, x), x => .42 * bump(x, .5, .17)], F: [x => .4 * v(.36, .66, x) + .6 * v(.78, .96, x), x => -.42 * bump(x, .24, .1)] }[t.k];
+  const vol = t.k === 'w' || t.k === 'l' ? .13 : .2;
+  for (let i = 0; i <= N; i++) { const x = i / N, fade = Math.min(1, (1 - x) * 5); a[i] = L * shape(x) + (x < 1 ? extra(x) : 0) * fade + vol * (b[i] - x * b[N]) * fade; }
+  a[0] = 0; a[N] = L;
+  return p => { const x = p * N, i = Math.min(N - 1, x | 0); return Math.exp(lerp(a[i], a[i + 1], x - i)); };
+}
+
+/* =====================================================================
+   Zustand
+   ===================================================================== */
+const S = { started: false, ended: false, bal: START, disp: START, phase: 0, pos: null, trades: [], hist: [], marks: [], t0: 0, best: null, scanLock: false, scanAcc: 0, seen: 0, rollF: 0, rollP: 0, recent: [], endT: 0 };
+const equity = () => S.pos ? S.bal - S.pos.stake + S.pos.stake * S.pos.mult : S.bal;
+const ui = $('#ui'), root = document.documentElement;
+
+/* ---------- Rollendes Zählwerk ---------- */
+const cols = [];
+(() => {
+  const r = $('#roll'), strip = '<span class="strip">' + [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0].map(d => `<span>${d}</span>`).join('') + '</span>';
+  const add = (cls, html) => { const e = document.createElement('span'); e.className = cls; e.innerHTML = html; r.append(e); return e; };
+  for (const k of [5, '.', 4, 3, 2, ',', 1, 0]) typeof k === 'number' ? cols[k] = add('col' + (k < 2 ? ' c' : ''), strip) : cols[k] = add('sep' + (k === ',' ? ' c' : ''), k);
+  add('eur', '€');
+})();
+function setRoll(v) {
+  const c = v * 100, ci = Math.floor(c + 1e-6), pos = [ci % 10 + clamp(c - ci, 0, .9999)];
+  for (let k = 1; k < 6; k++) pos[k] = Math.floor(ci / 10 ** k) % 10 + Math.max(0, pos[k - 1] - 9);
+  for (let k = 0; k < 6; k++) cols[k].firstChild.style.transform = `translateY(${-pos[k]}em)`;
+  cols[5].classList.toggle('off', v < 999.9); cols['.'].classList.toggle('off', v < 999.9);
+}
+
+/* ---------- Scanner ---------- */
+const scan = $('#scan'), ret = $('#reticle');
+const ava = c => `<span class="ava" style="--h:${c.h}">${c.e}</span>`;
+function rowHtml(c, mc, ch) { return `${ava(c)}<div><b>$${c.t}</b><small>vor ${rnd(1, 59) | 0} s</small></div><div class="r">${mcf(mc)}<em class="${ch < 0 ? 'down' : 'up'}">${sgn(ch, 0)} %</em></div>`; }
+function scanPush(quietly) {
+  const li = document.createElement('li'); li.className = 'row'; let c; do c = pick(COINS); while (S.recent.includes(c)); S.recent = [c, ...S.recent].slice(0, 9); li.innerHTML = rowHtml(c, rnd(4e3, 190e3), Math.random() < .3 ? -rnd(4, 80) : rnd(5, 480));
+  scan.prepend(li); while (scan.children.length > 22) scan.lastChild.remove();
+  $('#scanCount').textContent = ++S.seen; if (quietly) return;
+  anim(scan, [{ transform: 'translateY(-50px)' }, { transform: 'none' }], { duration: 380 });
+  anim(li, [{ opacity: 0, transform: 'translateX(-60%) skewX(-24deg)' }, { opacity: 1, transform: 'none' }], { duration: 460 });
+}
+async function lockOn(t) {
+  S.scanLock = true; status('Sucht Coin');
+  const r = $('#p-scan').getClientRects().length ? scan.parentElement.getBoundingClientRect() : null; let from = null;
+  if (r) {
+    const vis = Math.max(3, Math.min(scan.children.length, r.height / 50 | 0)), at = 1 + (Math.random() * (vis - 2) | 0), row = scan.children[at];
+    row.innerHTML = rowHtml(t.coin, t.mc, rnd(20, 300)); ret.style.opacity = 1;
+    for (let i = 0; i < 9; i++) { ret.style.transform = `translateY(${(i === 8 ? at : Math.random() * vis | 0) * 50}px)`; snd.blip(); await wait(38 + i * i * 2.2); }
+    snd.lock(); anim(ret, [{ scale: 1.25, filter: 'brightness(3)' }, { scale: 1, filter: 'none' }], { duration: 260 });
+    anim(row, [{ background: '#fff' }, { background: 'transparent' }], { duration: 500 }); await wait(170);
+    from = row.querySelector('.ava').getBoundingClientRect();
+  } else await wait(420);
+  const bar = $('#coinbar'), a = $('#coinAva'); bar.style.opacity = 1;
+  a.textContent = t.coin.e; a.style.setProperty('--h', t.coin.h); $('#coinTick').textContent = '$' + t.coin.t; $('#coinName').textContent = t.coin.n; $('#coinMc').textContent = mcf(t.mc);
+  if (from) {
+    const to = a.getBoundingClientRect(), f = document.createElement('div'); f.className = 'fly'; f.innerHTML = ava(t.coin); document.body.append(f);
+    const p = (x, y, s, z) => `translate(${x}px,${y}px) scale(${s}) rotate(${z}deg)`;
+    anim(f, [{ transform: p(from.left, from.top, 1, 0) }, { transform: p((from.left + to.left) / 2, Math.min(from.top, to.top) - 60, 3.4, 200), offset: .5 }, { transform: p(to.left, to.top, 1, 360) }], { duration: 480, easing: 'cubic-bezier(.4,0,.3,1)' });
+    anim(a, [{ opacity: 0 }, { opacity: 0 }], { duration: 470 }); snd.whoosh(.3); quiet(wait(480).finally(() => { f.remove(); prune(); })); await wait(330);
+  }
+  anim($('#coinTick'), [{ transform: 'translateY(120%)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 420 });
+  anim($('#coinName'), [{ clipPath: 'inset(0 100% 0 0)' }, { clipPath: 'inset(0 0 0 0)' }], { duration: 520 });
+  ret.style.opacity = 0; S.scanLock = false;
+}
+function status(t, live) { const s = $('#status'); s.textContent = t; s.classList.toggle('live', !!live); }
+
+/* =====================================================================
+   Kerzenchart
+   ===================================================================== */
+const CH = { c: [], scroll: 0, lo: 0, hi: 1, birth: 0, entry: -1, exit: 0, tip: { x: 0, y: 0 }, slope: 0, hover: null, coin: null, box: null };
+const UP = '#2fe39b', DOWN = '#ff4a63';
+const candle = o => ({ o, h: o, l: o, c: o });
+function startChart(t) {
+  const n = 62, a = []; let p = 1;
+  for (let i = 0; i < n; i++) { const k = candle(p); p *= Math.exp(gauss() * .05 + .004); k.c = p; k.h = Math.max(k.o, k.c) * (1 + Math.random() * .035); k.l = Math.min(k.o, k.c) * (1 - Math.random() * .035); a.push(k); }
+  const s = t.mc / p; a.forEach(k => { k.o *= s; k.h *= s; k.l *= s; k.c *= s; });
+  Object.assign(CH, { c: a, scroll: n, birth: clock.t, entry: -1, coin: t.coin, lo: Math.min(...a.map(k => k.l)), hi: Math.max(...a.map(k => k.h)) });
+}
+function fit(cv) {
+  const d = Math.min(devicePixelRatio || 1, 2), w = cv.clientWidth, h = cv.clientHeight;
+  if (cv._w !== w || cv._h !== h || cv._d !== d) { cv.width = w * d; cv.height = h * d; cv._w = w; cv._h = h; cv._d = d; }
+  const c = cv.getContext('2d'); c.setTransform(d, 0, 0, d, 0, 0); c.clearRect(0, 0, w, h); return [c, w, h];
+}
+const nice = s => { const p = 10 ** Math.floor(Math.log10(s)), f = s / p; return (f < 1.5 ? 1 : f < 3.5 ? 2 : f < 7.500 ? 5 : 10) * p; };
+const cg = {};   // letzte Chart-Geometrie, wird für Trümmer und Hover gebraucht
+function drawChart(d) {
+  const cv = $('#chart'), [c, w, h] = fit(cv); CH.box = cv.getBoundingClientRect(); if (!w || !h || !CH.c.length) return;
+  const n = CH.c.length, pw = w - 74, cw = clamp(pw / 66, 5, 17), top = Math.min(62, h * .16), bot = 12, k = 1 - Math.exp(-d * 13);
+  CH.scroll += (n - CH.scroll) * k; const tipX = pw * .8, X = i => tipX - (CH.scroll - 1 - i) * cw, i0 = Math.max(0, Math.floor(CH.scroll - 1 - tipX / cw) - 1);
+  let lo = Infinity, hi = 0; for (let i = i0; i < n; i++) { lo = Math.min(lo, CH.c[i].l); hi = Math.max(hi, CH.c[i].h); }
+  const span = Math.max(hi - lo, hi * .06); lo -= span * .1; hi += span * .2; CH.lo += (lo - CH.lo) * k; CH.hi += (hi - CH.hi) * k;
+  const Y = v => top + (h - top - bot) * (1 - (v - CH.lo) / (CH.hi - CH.lo)), last = CH.c[n - 1], age = clock.t - CH.birth;
+  c.font = '12px Bahnschrift, sans-serif'; c.textBaseline = 'middle'; c.textAlign = 'left'; c.lineWidth = 1;
+  const st = nice((CH.hi - CH.lo) / 4.5);
+  for (let v = Math.ceil(Math.max(0, CH.lo) / st) * st; v < CH.hi; v += st) { const y = Y(v); if (y < 8 || y > h - 8) continue; c.strokeStyle = 'rgba(255,255,255,.07)'; c.beginPath(); c.moveTo(0, y); c.lineTo(pw, y); c.stroke(); c.fillStyle = '#8f8ca8'; c.fillText(mcf(v), pw + 9, y); }
+  const tipY = Y(last.c), pos = S.pos;
+  if (CH.entry >= 0) {
+    const ey = Y(CH.c[CH.entry].o), win = last.c >= CH.c[CH.entry].o, col = win ? '47,227,155' : '255,74,99', x0 = X(CH.entry);
+    c.beginPath(); c.moveTo(x0, ey); for (let i = CH.entry; i < n; i++) c.lineTo(X(i), Y(CH.c[i].c)); c.lineTo(tipX, ey); c.closePath();
+    c.fillStyle = `rgba(${col},.17)`; c.fill();
+    c.setLineDash([5, 5]); c.strokeStyle = 'rgba(255,255,255,.6)'; c.beginPath(); c.moveTo(Math.max(0, x0), ey); c.lineTo(pw, ey); c.stroke(); c.setLineDash([]);
+    c.strokeStyle = `rgba(${col},.32)`; c.lineWidth = 9; c.lineJoin = 'round'; c.beginPath(); for (let i = CH.entry; i < n; i++) c.lineTo(X(i), Y(CH.c[i].c)); c.stroke();
+  }
+  Object.assign(cg, { X, Y, cw, i0, n, pw, h, w });
+  for (let i = i0; i < n; i++) {
+    const q = CH.c[i], x = X(i), g = clamp((age - (i - i0) * 7) / 420, 0, 1); if (g <= 0 || x < -cw) continue;
+    const e = 1 - (1 - g) ** 3 * Math.cos(g * 7), yo = Y(q.o), yc = Y(q.c), drop = (1 - e) * 240; c.globalAlpha = Math.min(1, g * 2);
+    c.fillStyle = q.c >= q.o ? UP : DOWN; const bt = Math.min(yo, yc) + drop, bh = Math.max(2, Math.abs(yo - yc));
+    c.fillRect(x - .75, Y(q.h) + drop, 1.5, Math.max(1, Y(q.l) - Y(q.h))); c.beginPath(); c.roundRect(x - cw * .37, bt, cw * .74, bh, Math.min(2, bh / 2)); c.fill();
+  }
+  c.globalAlpha = 1;
+  if (CH.entry >= 0) {                      // Kaufmarker mit Beschriftung
+    const x = X(CH.entry), y = Y(CH.c[CH.entry].l) + 14; if (x > 20) { c.fillStyle = '#fff'; c.beginPath(); c.moveTo(x, y - 7); c.lineTo(x + 7, y + 4); c.lineTo(x - 7, y + 4); c.fill(); c.textAlign = 'center'; c.fillText('Kauf', x, Math.min(h - 7, y + 14)); c.textAlign = 'left'; }
+  }
+  if (age > 300) {
+    const col = last.c >= last.o ? UP : DOWN; c.strokeStyle = col; c.globalAlpha = .5; c.setLineDash([2, 4]); c.lineWidth = 1; c.beginPath(); c.moveTo(tipX, tipY); c.lineTo(pw, tipY); c.stroke(); c.setLineDash([]); c.globalAlpha = 1;
+    c.fillStyle = col; c.fillRect(pw + 2, tipY - 11, w - pw - 2, 22); c.fillStyle = '#08070f'; c.font = '700 12px Bahnschrift, sans-serif'; c.fillText(mcf(last.c), pw + 8, tipY + .5);
+  }
+  const ob = CH.box, prev = CH.c[Math.max(0, n - 4)]; CH.slope += (clamp((Y(prev.c) - tipY) / (3 * cw), -3, 3) - CH.slope) * k * .5;
+  CH.tip.x = ob.left + tipX * ob.width / w; CH.tip.y = ob.top + tipY * ob.height / h;
+  if (pos) {                                // der Coin reitet auf der letzten Kerze
+    const s = 40 + 16 * U.pulse + Math.min(26, Math.max(0, pos.mult - 1) * 9), y = tipY - s * .55 - 6; c.save(); c.translate(tipX, y); c.rotate(-Math.atan(CH.slope) * .45 + Math.sin(clock.t * .012) * .1);
+    const z = s * 1.28; c.drawImage(FX.sprite(CH.coin.e), -z / 2, -z / 2, z, z); c.restore();
+    if (d > 0 && CH.slope > .5) FX.spark(CH.tip.x, CH.tip.y, CH.slope * 130 * d / clock.speed + Math.random() | 0, { a: Math.PI / 2 + .5, spread: .5, v: 330 + CH.slope * 160, life: .5, g: 250 });
+    if (d > 0 && CH.slope < -.8 && Math.random() < 30 * d / clock.speed) FX.spark(CH.tip.x, CH.tip.y, 1, { a: -Math.PI / 2, spread: .7, v: 260, col: DOWN, life: .5 });
+  }
+  if (CH.hover) {
+    const i = clamp(Math.round((CH.hover.x - tipX) / cw + CH.scroll - 1), i0, n - 1), q = CH.c[i], x = X(i); c.strokeStyle = 'rgba(255,255,255,.4)'; c.lineWidth = 1; c.beginPath(); c.moveTo(x, 0); c.lineTo(x, h); c.stroke();
+    tip($('#chartTip'), `Auf ${mcf(q.o)}, Hoch ${mcf(q.h)}, Tief ${mcf(q.l)}, Zu ${mcf(q.c)}`, x, 8, w);
+  }
+}
+function tip(el, txt, x, y, w) { el.textContent = txt; el.style.opacity = 1; const tw = el.offsetWidth; el.style.transform = `translate(${clamp(x + 12, 0, w - tw - 4)}px,${y}px)`; }
+function blowCandles(win) {                 // Kerzen lösen sich vom Chart und fliegen quer über den Bildschirm
+  const b = CH.box; if (!b || !cg.X) return; const s = b.width / cg.w;
+  for (let i = cg.i0; i < cg.n; i++) {
+    const q = CH.c[i], x = cg.X(i); if (x < 0) continue; const y0 = cg.Y(Math.max(q.o, q.c)), bh = Math.max(3, Math.abs(cg.Y(q.o) - cg.Y(q.c))), near = i / cg.n;
+    FX.debris({ x: b.left + x * s, y: b.top + (y0 + bh / 2) * s, w: cg.cw * .74, h: bh, wk: 6, rot: 0, col: q.c >= q.o ? UP : DOWN, delay: win ? (cg.n - i) * .006 : Math.random() * .22, vx: win ? (x - cg.pw * .55) * rnd(.4, 2) : rnd(-90, 90), vy: win ? -rnd(700, 1900) * near : rnd(-160, 40), vr: rnd(-9, 9), g: win ? 1700 : 2300, fire: win });
+  }
+  CH.c = []; CH.entry = -1; CH.coin = null;
+}
+
+/* =====================================================================
+   Kontoverlauf (logarithmisch, damit 200 -> 500 genauso groß aussieht wie 2.000 -> 5.000)
+   ===================================================================== */
+const EQ = { hi: Math.log(420), hover: null };
+function drawEq(cv, prog, hover, hiFix) {
+  const [c, w, h] = fit(cv), a = S.hist; if (!w || !h || a.length < 2) return;
+  const pl = 16, pr = 74, top = 12, bot = 12, lo = Math.log(150), hi = hiFix || EQ.hi, T = Math.max(a[a.length - 1].t, 5000), X = t => pl + (w - pl - pr) * t / T, Y = v => top + (h - top - bot) * (1 - (Math.log(v) - lo) / (hi - lo));
+  c.font = '12px Bahnschrift, sans-serif'; c.textBaseline = 'middle';
+  let lastY = 1e9;
+  for (const m of [200, 500, 1000, 2000, 5000]) { const y = Y(m); if (y < 6 || lastY - y < 15) continue; lastY = y; c.strokeStyle = 'rgba(255,255,255,.1)'; c.lineWidth = 1; c.beginPath(); c.moveTo(pl, y); c.lineTo(w - pr, y); c.stroke(); c.fillStyle = '#8f8ca8'; c.fillText(num(m, 0) + ' €', w - pr + 10, y); }
+  const n = Math.max(2, Math.ceil(a.length * prog)), sk = Math.max(1, a.length / 900 | 0), g = c.createLinearGradient(0, Y(5000), 0, Y(200));
+  for (let i = 0; i <= 6; i++) g.addColorStop(i / 6, iron(.96 - i / 6 * .52));
+  c.beginPath(); c.moveTo(X(a[0].t), Y(a[0].v)); for (let i = 1; i < n; i += sk) c.lineTo(X(a[i].t), Y(a[i].v)); const e = a[n - 1]; c.lineTo(X(e.t), Y(e.v));
+  c.strokeStyle = g; c.lineWidth = 2.5; c.lineJoin = 'round'; c.stroke(); c.lineTo(X(e.t), h); c.lineTo(X(a[0].t), h); c.globalAlpha = .16; c.fillStyle = g; c.fill(); c.globalAlpha = 1;
+  for (const m of S.marks) { if (m.t > e.t) break; const x = X(m.t), y = Y(m.v), s = m.win ? 1 : -1; c.fillStyle = m.win ? UP : DOWN; c.strokeStyle = '#0b0a18'; c.lineWidth = 2; c.beginPath(); c.moveTo(x, y - 6 * s); c.lineTo(x + 5.500, y + 4 * s); c.lineTo(x - 5.500, y + 4 * s); c.closePath(); c.stroke(); c.fill(); }
+  c.fillStyle = '#fff'; c.beginPath(); c.arc(X(e.t), Y(e.v), 4.500 + 2 * U.pulse, 0, 7); c.fill();
+  if (hover) { const t = clamp((hover.x - pl) / (w - pl - pr), 0, 1) * T; let q = a[0]; for (const p of a) { if (p.t > t) break; q = p; } const x = X(q.t); c.strokeStyle = 'rgba(255,255,255,.4)'; c.lineWidth = 1; c.beginPath(); c.moveTo(x, 0); c.lineTo(x, h); c.stroke(); tip($('#eqTip'), `${num(q.v)} € nach ${num(q.t / 1000, 0)} s`, x, 4, w); }
+}
+
+/* =====================================================================
+   Einblendungen
+   ===================================================================== */
+let coN = 0;
+function callout(main, sub, kind = 'win', hold = 620) {
+  const el = document.createElement('div'), r = $('#p-stage').getBoundingClientRect(); el.className = 'co ' + kind;
+  if (r.width) { el.style.setProperty('--x', r.left + r.width * .5 + 'px'); el.style.setProperty('--y', r.top + r.height * .62 + 'px'); }
+  el.innerHTML = '<div class="m"></div>' + (sub ? '<div class="s"></div>' : ''); const m = el.firstChild; [...main].forEach(ch => { const s = document.createElement('span'); s.textContent = ch; m.append(s); }); if (sub) el.lastChild.textContent = sub;
+  $('#callouts').append(el); const sp = [...m.children], v = kind === 'loss' ? 3 : coN++ % 3;
+  const IN = [() => ({ transform: 'scale(6)', opacity: 0 }), i => ({ transform: `translateY(${i % 2 ? 110 : -110}vh) rotate(${i % 2 ? 70 : -70}deg)`, opacity: 1 }), () => ({ transform: 'rotateY(180deg) rotateX(90deg) scale(.1)', opacity: 0 }), () => ({ transform: 'translateY(-70vh) scale(1.4)', opacity: 0 })][v];
+  sp.forEach((s, i) => anim(s, [IN(i), { transform: 'none', opacity: 1 }], { duration: v === 0 ? 260 : 440, delay: i * 28, easing: v === 0 ? EI : EB }));
+  if (sub) anim(el.lastChild, [{ transform: 'scaleX(0)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 300, delay: 200 + sp.length * 28 });
+  bg((async () => {
+    await wait(hold + 320); if (sub) anim(el.lastChild, [{ transform: 'none' }, { transform: 'scaleX(0)' }], { duration: 220, easing: EI, hold: 1 });
+    sp.forEach((s, i) => { const k = i - (sp.length - 1) / 2; anim(s, [{ transform: 'none', opacity: 1 }, kind === 'loss' ? { transform: `translateY(90vh) rotate(${rnd(-140, 140)}deg)`, opacity: 1 } : { transform: `translate(${k * 26}vh,${rnd(-60, 10)}vh) rotate(${k * 50}deg) scale(2.4)`, opacity: 0 }], { duration: 460, delay: kind === 'loss' ? rnd(0, 120) : 0, easing: EI, hold: 1 }); });
+    await wait(620);
+  })().finally(() => { el.remove(); prune(); }));
+}
+
+/* =====================================================================
+   Panels: auseinanderfliegen und zusammensetzen
+   ===================================================================== */
+const panels = () => [...ui.querySelectorAll('.panel')].filter(e => e.getClientRects().length);
+const off = e => ({ x: e.offsetLeft + e.offsetWidth / 2 - W / 2, y: e.offsetTop + e.offsetHeight / 2 - H / 2 });
+function panelsIn(mode = 'assemble') {
+  ui.classList.remove('hidden');
+  panels().forEach((e, i) => {
+    e._out && kill(e._out); e._out = null; const o = off(e), sx = Math.sign(o.x) || 1, sy = Math.sign(o.y) || 1;
+    const f = mode === 'core' ? `translate3d(${-o.x}px,${-o.y}px,-3200px) rotateX(${sy * 220}deg) rotateY(${-sx * 260}deg)` : `translate3d(${sx * W * .55}px,${sy * H * .6}px,900px) rotateX(${-sy * 95}deg) rotateY(${sx * 80}deg) rotateZ(${sx * 25}deg)`;
+    anim(e, [{ transform: f, opacity: 0 }, { opacity: 1, offset: .35 }, { transform: 'none', opacity: 1 }], { duration: 1150, delay: i * 75 });
+  });
+}
+function panelsOut(mode) {
+  panels().forEach((e, i) => {
+    const o = off(e), t = mode === 'fall' ? `translate3d(${rnd(-160, 160)}px,${H * 1.5}px,${rnd(-300, 300)}px) rotateZ(${rnd(-50, 50)}deg) rotateX(${rnd(-90, 90)}deg)` : `translate3d(${-o.x}px,${-o.y}px,-3600px) rotateZ(${i % 2 ? 230 : -230}deg) rotateY(120deg)`;
+    e._out = anim(e, [{ transform: 'none', opacity: 1 }, { opacity: 1, offset: .7 }, { transform: t, opacity: 0 }], { duration: mode === 'fall' ? 1000 : 760, delay: i * 55, easing: mode === 'fall' ? 'cubic-bezier(.6,-.25,.9,.5)' : EI, hold: 1 });
+  });
+}
+function setPhase(p) {
+  S.phase = p; root.dataset.phase = p; snd.level = p; const n = $('#phaseName'); n.textContent = PHASES[p];
+  anim(n, [{ transform: 'translateY(110%)' }, { transform: 'none' }], { duration: 600, easing: EB });
+}
+const warp = (a, b, ms) => ramp(ms, k => { U.warp = lerp(a, b, k); U.aber = Math.max(U.aber, U.warp * .7); }, x => x * x * (3 - 2 * x));
+function drop(v = 1) { snd.boom(v); snd.drums = true; shake(26 * v); flash(.85 * v); shock(W / 2, H / 2); FX.ring(W / 2, H / 2, '#ffd84a', 1900, 22, .9); U.aber = 1; }
+
+async function phaseUp(p) {
+  const goal = num(p === 3 && S.bal >= 2000 ? 2000 : LIMITS[p], 0) + ' €'; snd.drums = false;
+  if (p === 1) {                            // Farbbänder mit Laufschrift schneiden den Bildschirm auf
+    snd.riser(700); ramp(700, k => { U.glitch = k * .5; U.aber = k * .8; }); await wait(560);
+    const box = $('#bands'), n = 7; box.innerHTML = '';
+    for (let i = 0; i < n; i++) {
+      const d = document.createElement('div'), t = document.createElement('p'), s = i % 2 ? 1 : -1; d.style.cssText = `top:${i * 100 / n}%;height:${100 / n + .3}%;background:${iron(.26 + i * .11)}`; if (i < 3) t.style.color = '#fff';
+      t.textContent = (goal + '   ' + PHASES[p] + '   ').repeat(9); d.append(t); box.append(d);
+      anim(d, [{ transform: `translateX(${s * 101}%)` }, { transform: 'none', offset: .24, easing: 'linear' }, { transform: 'none', offset: .74, easing: EI }, { transform: `translateX(${-s * 101}%)` }], { duration: 2000, delay: i * 45, easing: EO, hold: 1 });
+      anim(t, [{ transform: `translateX(${i % 2 ? -4 : -58}%)` }, { transform: `translateX(${i % 2 ? -40 : -22}%)` }], { duration: 2400, easing: 'linear', hold: 1 });
+    }
+    snd.whoosh(.5); await wait(520); drop(.8); setPhase(p); await wait(1150); snd.whoosh(.5); shake(12); await wait(650); box.innerHTML = ''; prune();
+  } else if (p === 2) {                     // alles wird eingesaugt, Tunnel, Wiedergeburt
+    snd.riser(1250); panelsOut('core'); P.st.cx = W / 2; P.st.cy = H / 2; P.st.mode = 'implode'; await warp(0, 1, 900);
+    await wait(260); P.burst(.35); P.text(goal, .5, .48, .5); drop(1); setPhase(p); await wait(1300);
+    snd.riser(420); await wait(380); P.burst(1.3); P.st.mode = 'ember'; drop(.7); FX.fountain(W / 2, H / 2, 46, 1.1); panelsIn('core'); await warp(1, 0, 1000);
+  } else {                                  // Dashboard dreht sich frei im Raum, Blitze, Münzregen
+    snd.riser(900); quiet(warp(0, .85, 900)); const y = H * .3;
+    anim(ui, [{ transform: 'translate3d(0,0,0)' }, { transform: `translate3d(0,${y}px,-1500px) rotateX(18deg) rotateY(0deg)`, offset: .26 }, { transform: `translate3d(0,${y}px,-1500px) rotateX(-8deg) rotateY(${calm ? 0 : 360}deg)`, offset: .8, easing: EI }, { transform: `translate3d(0,0,0) rotateY(${calm ? 0 : 360}deg)` }], { duration: 3500, easing: 'cubic-bezier(.45,0,.3,1)' });
+    await wait(850); P.text(goal, .5, .25, .4); drop(1); setPhase(p); FX.rain(110);
+    for (let i = 0; i < 6; i++) { FX.bolt(rnd(0, W), -10, W / 2 + rnd(-W * .3, W * .3), H * rnd(.3, .75)); snd.zap(); shake(7); U.glitch = .25; await wait(rnd(150, 290)); }
+    await wait(500); quiet(warp(.85, 0, 700)); await wait(420); P.burst(1.2); P.st.mode = 'ember'; drop(.9); callout(PHASES[p], null, 'big', 700); await wait(700);
+  }
+}
+
+/* =====================================================================
+   Ein Trade: suchen, kaufen, reiten, verkaufen
+   ===================================================================== */
+function posPanel() {
+  const p = S.pos, box = $('#pos'); box.classList.toggle('empty', !p); if (!p) return;
+  const e = p.stake * (p.mult - 1), cls = e < 0 ? 'down' : 'up', q = $('#pnlPct'); q.textContent = pct(p.mult); q.className = 'pnl ' + cls;
+  const b = $('#pnlBar'); b.style.transform = `scaleX(${e < 0 ? Math.max(-.25, (p.mult - 1) * .25) : Math.min(.75, (p.mult - 1) * .25)})`; b.style.background = `var(--${cls})`;
+  $('#pStake').textContent = num(p.stake) + ' €'; const x = $('#pEur'); x.textContent = sgn(e) + ' €'; x.className = cls; $('#pEntry').textContent = mcf(p.mc); $('#pNow').textContent = mcf(p.mc * p.mult); $('#coinMc').textContent = mcf(p.mc * p.mult);
+}
+function clearPos() { S.pos = null; $('#pos').classList.add('empty'); const q = $('#pnlPct'); q.textContent = 'Wartet'; q.className = 'pnl'; $('#pnlBar').style.transform = 'scaleX(0)'; ['pStake', 'pEur', 'pEntry', 'pNow'].forEach(i => { $('#' + i).textContent = '–'; $('#' + i).className = ''; }); }
+function logTrade(t) {
+  const d = t.to - t.from, win = d > 0, li = document.createElement('li'), g = $('#log');
+  li.innerHTML = `${ava(t.coin)}<b>$${t.coin.t}</b><div class="r"><span class="${win ? 'up' : 'down'}">${sgn(d)} €</span><small>${pct(t.mult)}</small></div>`; g.prepend(li); while (g.children.length > 14) g.lastChild.remove();
+  anim(li, [{ transform: 'rotateX(-100deg)', opacity: 0, background: win ? UP : DOWN }, { transform: 'none', opacity: 1, background: 'transparent' }], { duration: 800, easing: EB });
+  [...g.children].slice(1).forEach((e, i) => anim(e, [{ transform: 'translateY(-42px)' }, { transform: 'none' }], { duration: 420, delay: i * 22 }));
+  S.trades.push(t); if (win && (!S.best || t.mult > S.best.mult)) S.best = t; S.marks.push({ t: clock.t - S.t0, v: t.to, win });
+  const w = S.trades.filter(x => x.to > x.from).length; $('#winrate').textContent = `${w} von ${S.trades.length} gewonnen`;
+}
+async function trade(t) {
+  await lockOn(t); startChart(t); snd.whoosh(.35); status('Prüft Chart'); await wait(620);
+  // Kauf
+  S.pos = { stake: t.stake, mult: 1, mc: t.mc }; CH.entry = CH.c.length; CH.c.push(candle(t.mc)); snd.buy(); shake(7); status('Im Trade', 1); posPanel();
+  FX.ring(CH.tip.x, CH.tip.y, '#ffffff', 700, 6, .45); FX.spark(CH.tip.x, CH.tip.y, 22, { v: 520, col: '#ffffff', life: .5 }); anim($('#pos'), [{ transform: 'translateX(105%)' }, { transform: 'none' }], { duration: 480 });
+  if (t.k === 'W' || t.k === 'F' || t.from === START) callout(t.last ? 'Letzter Trade' : 'Rein da', num(t.stake) + ' € in $' + t.coin.t, 'small', 260);
+  // Ritt
+  const path = makePath(t); let ct = clock.t, m0 = 1, mT = clock.t, held = false, god = false, cine = false;
+  await ramp(t.dur, p => {
+    const m = path(p), v = t.mc * m; let q = CH.c[CH.c.length - 1]; if (!q || !S.pos) return;
+    if (clock.t - ct > 150 && p < 1) { ct = clock.t; q = candle(q.c); CH.c.push(q); snd.tick(Math.log2(m)); }
+    q.c = v; q.h = Math.max(q.h, v); q.l = Math.min(q.l, v); S.pos.mult = m;
+    if (clock.t - mT > 260) { if (m / m0 > 1.32 && !god) { god = true; callout('Gottkerze', null, 'big', 380); shake(20); flash(.4); shock(CH.tip.x, CH.tip.y); U.aber = .8; snd.boom(.6); for (let i = 0; i < 3; i++) FX.bolt(CH.tip.x + rnd(-300, 300), -10, CH.tip.x, CH.tip.y); snd.zap(); } m0 = m; mT = clock.t; }
+    if (!held && m < .76 && t.to > t.from) { held = true; callout('Nicht verkaufen', null, 'small', 420); U.glitch = .3; }
+    if (t.last) { if (p > .74 && !cine) { cine = true; root.classList.add('cine'); snd.drums = false; snd.riser(2600); } clock.slow = cine ? (p > .93 ? 1 : .42) : 1; }
+  });
+  clock.slow = 1; root.classList.remove('cine'); await wait(90);
+  // Verkauf
+  const d = t.to - t.from, win = d > 0, x = CH.tip.x, y = CH.tip.y, em = CH.coin.e, R = $('#roll').getBoundingClientRect(), big = t.mult > 2.2; S.bal = t.to; clearPos(); status('Verkauft');
+  if (win) {
+    callout(pct(t.mult), sgn(d) + ' €', big ? 'big' : 'win'); snd.win(big); snd.boom(big ? .8 : .35); shake(big ? 26 : 12); if (big) { flash(.6); U.aber = 1; } shock(x, y); FX.ring(x, y, UP, big ? 1700 : 1000, big ? 18 : 9);
+    FX.spark(x, y, big ? 150 : 60, { v: big ? 1150 : 700, life: 1 }); FX.emoji(em, x, y, big ? 20 : 8, big ? 1050 : 650); let k = 0;
+    FX.stream(x, y, R.left + R.width * .4, R.top + R.height * .5, clamp(d / 9 | 0, 12, 54), (a, b) => { S.rollP = Math.min(1, S.rollP + .28); S.rollF = 1; FX.spark(a, b, 3, { v: 260, life: .35, col: '#ffd84a' }); if (k++ % 2 === 0) snd.coin(); }); blowCandles(true);
+  } else {
+    callout(t.k === 'r' ? 'Rug' : pct(t.mult), sgn(d) + ' €', 'loss'); snd.loss(); shake(18); U.glitch = .7; U.aber = .7; S.rollF = -1; FX.spark(x, y, 46, { col: DOWN, v: 560, a: Math.PI / 2 }); blowCandles(false);
+  }
+  logTrade(t); await wait(t.last ? 900 : win ? 820 : 640);
+}
+
+/* =====================================================================
+   Ablauf
+   ===================================================================== */
+function reset() {
+  clockAbort(); FX.clear(); running.forEach(kill); panels().forEach(e => e._out = null);
+  Object.assign(S, { ended: false, done: false, bal: START, disp: START, phase: 0, trades: [], hist: [], marks: [], t0: clock.t, best: null, scanLock: false, rollF: 0, rollP: 0 }); clearPos();
+  Object.assign(CH, { c: [], entry: -1, coin: null }); EQ.hi = Math.log(420); Object.assign(U, { warp: 0, aber: 0, glitch: 0, dim: 1 }); root.classList.remove('cine');
+  document.querySelectorAll('.fly,.co').forEach(e => e.remove()); $('#bands').innerHTML = ''; $('#log').innerHTML = ''; $('#winrate').textContent = ''; $('#coinbar').style.opacity = 0; ret.style.opacity = 0; $('#end').hidden = true; root.dataset.phase = 0; $('#phaseName').textContent = PHASES[0]; snd.level = 0; snd.drums = false;
+}
+async function run() {
+  ui.classList.add('hidden'); const plan = makePlan(); S.plan = plan;
+  // Einsaugen, Tunnel, Zusammenbau
+  P.st.cx = W / 2; P.st.cy = H * .42; P.st.mode = 'implode'; snd.riser(1500); ramp(1400, k => { U.aber = k; U.glitch = k * .35; shake(k * 1.6); }); await wait(850); await warp(0, 1, 650);
+  P.burst(1.5, W / 2, H * .42); P.st.mode = 'ember'; drop(1); FX.fountain(W / 2, H / 2, 24); await wait(650); S.started = true; S.t0 = clock.t; panelsIn(); for (let i = 0; i < 7; i++) quiet(wait(i * 75 + 350).then(() => { snd.tone(90 + i * 16, .16, { vol: .3, to: 50 }); shake(5); })); await warp(1, 0, 1100); await wait(350);
+  for (const t of plan) {
+    await trade(t); const p = LIMITS.filter(l => S.bal >= l).length - 1;
+    if (p > S.phase && !t.last) await phaseUp(S.phase + 1);
+  }
+  await finale();
+}
+async function finale() {
+  const dur = clock.t - S.t0, z = S.bal; S.ended = S.done = true; snd.drums = false; if (S.phase < 3) setPhase(3);
+  // Endkarte zuerst füllen und messen, damit die Partikelzahl immer in den freien Platz darüber passt
+  const w = S.trades.filter(t => t.to > t.from).length, s = Math.round(dur / 1000), items = [['Gewinn', sgn(z - START) + ' €'], ['Faktor', '×' + num(z / START, 1)], ['Rendite', pct(z / START)], ['Gewonnen', `${w} von ${S.trades.length}`], ['Bester Trade', `$${S.best.coin.t} ${pct(S.best.mult)}`]];
+  $('#eLead').textContent = `aus ${START} € in ${s / 60 | 0}:${String(s % 60).padStart(2, '0')} Minuten`; $('#eNum').textContent = num(z, 0) + ' €'; $('#eStats').innerHTML = items.map(([a, b]) => `<div><dt>${a}</dt><dd>${b}</dd></div>`).join('');
+  $('#end').hidden = false; const free = Math.max(H * .16, $('#eLead').getBoundingClientRect().top), ny = free * .52 / H, nh = Math.min(.42, free * .74 / H); $('#end').hidden = true;
+  await wait(500); panelsOut('fall'); shake(30); snd.boom(.7); snd.riser(1900); ramp(900, k => { U.dim = 1 - k * .93; }); await wait(700);
+  P.st.cx = W / 2; P.st.cy = H * ny; P.st.mode = 'implode'; await wait(1050);
+  U.dim = 1.25; P.burst(1.7, W / 2, H * ny); P.text(num(z, 0) + ' €', .5, ny, nh); drop(1); FX.fountain(W / 2, H * .3, 80, 1.2); FX.rain(90); for (let i = 0; i < 5; i++) FX.bolt(rnd(0, W), -10, W / 2, H * ny); snd.win(true); snd.zap(); ramp(1500, k => { U.dim = 1.25 - k * .5; });
+  $('#live').textContent = `Fertig. Aus ${START} Euro wurden ${num(z)} Euro. Simulation.`;
+  await wait(900); $('#end').hidden = false; S.endT = clock.t; snd.whoosh(.5);
+  anim($('#eLead'), [{ opacity: 0, letterSpacing: '.6em' }, { opacity: 1, letterSpacing: '0' }], { duration: 900 }); anim($('.e-card'), [{ transform: 'perspective(1200px) translateY(70vh) rotateX(-70deg)', opacity: 0 }, { transform: 'perspective(1200px)', opacity: 1 }], { duration: 1100 });
+  [...$('#eStats').children].forEach((e, i) => anim(e, [{ transform: 'translateY(40px) scale(.6)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 600, delay: 700 + i * 110, easing: EB }));
+  while (S.ended) { await wait(rnd(900, 1500)); const x = rnd(W * .1, W * .9), y = rnd(H * .08, H * .5); FX.spark(x, y, 90, { v: 620, life: 1.2, g: 330 }); FX.ring(x, y, iron(rnd(.6, .95)), 620, 6, .6); FX.fountain(rnd(W * .1, W * .9), H + 20, 9, 1); snd.noise(.4, { vol: .1, f: 900, to: 120, type: 'lowpass' }); }
+}
+function restart() { if (clock.paused) pause(); snd.init(); reset(); ui.classList.add('hidden'); $('#start').hidden = true; bg(run()); }
+function backToBoard() { S.ended = false; clockAbort(); $('#end').hidden = true; P.burst(1); P.st.mode = 'ember'; U.dim = 1; shock(W / 2, H / 2); snd.whoosh(.5); snd.drums = true; panelsIn('core'); status('Fertig'); }
+
+/* ---------- Steuerung ---------- */
+function pause() {
+  if (!S.started && !clock.paused) return; clock.paused = !clock.paused; running.forEach(a => clock.paused ? a.playState === 'running' && a.pause() : a.playState === 'paused' && a.play()); document.body.classList.toggle('paused', clock.paused);
+  const b = $('#bPause'); b.setAttribute('aria-label', clock.paused ? 'Weiter' : 'Pause'); b.title = (clock.paused ? 'Weiter' : 'Pause') + ' (Leertaste)'; if (snd.ctx) clock.paused ? snd.ctx.suspend() : snd.ctx.resume();
+}
+function speed(v) { clock.speed = v; running.forEach(a => a.playbackRate = v); document.querySelectorAll('[data-speed]').forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.speed === v))); }
+function mute() { snd.mute(snd.on); document.body.classList.toggle('muted', !snd.on); $('#bSound').setAttribute('aria-pressed', String(snd.on)); }
+function full() { document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen().catch(() => {}); }
+$('#bCalm').onclick = () => { calm = true; launch(); };
+$('#bStart').onclick = () => { calm = false; launch(); };
+function launch() {
+  snd.init(); const s = $('#start'); s.style.pointerEvents = 'none'; [...s.querySelectorAll('h1,p,.go,.keys')].forEach((e, i) => anim(e, [{ transform: 'none', opacity: 1 }, { transform: `translate(${i % 2 ? 8 : -8}vw,-34vh) scale(.1) rotate(${i % 2 ? 60 : -60}deg)`, opacity: 0 }], { duration: 560, delay: i * 50, easing: EI, hold: 1 })); quiet(wait(800).then(() => { s.hidden = true; })); bg(run());
+}
+$('#bPause').onclick = pause; $('#bSound').onclick = mute; $('#bFull').onclick = full; $('#bRestart').onclick = restart; $('#bAgain').onclick = restart; $('#bBack').onclick = backToBoard;
+document.querySelectorAll('[data-speed]').forEach(b => b.onclick = () => speed(+b.dataset.speed));
+addEventListener('keydown', e => {
+  if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return; const k = e.key.toLowerCase(), onBtn = e.target.closest && e.target.closest('button');
+  if (k === ' ' && !onBtn) { e.preventDefault(); $('#start').hidden ? pause() : $('#bStart').click(); } else if (k === 'm') mute(); else if (k === 'f') full(); else if (k === 'r' && S.started) restart(); else if ('124'.includes(k)) speed(+k);
+});
+addEventListener('pointermove', e => { cam.mx = e.clientX / W * 2 - 1; cam.my = e.clientY / H * 2 - 1; P.st.mx = e.clientX; P.st.my = e.clientY; });
+document.addEventListener('pointerleave', () => { cam.mx = cam.my = 0; P.st.mx = P.st.my = -999; });
+for (const [id, o, t] of [['chartBox', CH, 'chartTip'], ['eqBox', EQ, 'eqTip']]) { const e = $('#' + id); e.onpointermove = ev => { o.hover = { x: ev.offsetX }; }; e.onpointerleave = () => { o.hover = null; $('#' + t).style.opacity = 0; }; }
+document.addEventListener('visibilitychange', () => { if (snd.ctx && !clock.paused) document.hidden ? snd.ctx.suspend() : snd.ctx.resume(); });
+
+/* ---------- Größe ---------- */
+function resize() { W = innerWidth; H = innerHeight; DPR = Math.min(devicePixelRatio || 1, quality < 1 ? 1 : 1.5); GL && GL.resize(); FX.resize(); P.relayout(); }
+addEventListener('resize', resize);
+
+/* =====================================================================
+   Hauptschleife
+   ===================================================================== */
+let lastT = performance.now(), slowFrames = 0, txtAcc = 0, histAcc = 0;
+function frame(now) {
+  requestAnimationFrame(frame); const raw = (now - lastT) / 1000; lastT = now; const dt = Math.min(raw, .05), d = clock.paused ? 0 : dt * clock.speed;
+  // Auf schwacher Grafik automatisch eine Stufe runter
+  if (raw > .03 && raw < .2 && !document.hidden) { if (++slowFrames > 90 && quality > .4) { quality -= .3; slowFrames = 0; resize(); } } else slowFrames = Math.max(0, slowFrames - 1.5);
+  clockStep(d * 1000); const ds = d * clock.slow;
+  if (snd.beat()) U.pulse = 1; U.pulse *= Math.exp(-dt * 7);
+  const eq = equity(), k = 1 - Math.exp(-d * 11); if (S.started || $('#start').hidden) S.disp += (eq - S.disp) * k; if (Math.abs(eq - S.disp) < .004) S.disp = eq;
+  U.heatT = S.started ? .05 + .95 * heatOf(Math.max(200, S.disp)) : .1; U.heat += (U.heatT - U.heat) * (1 - Math.exp(-d * 1.6)); U.ph += (.4 + U.heat * .36 + (P.st.mode === 'text' ? .2 : 0) - U.ph) * .08; U.travel += ds * (.05 + U.warp * 5.5); U.sa += ds;
+  U.ps += ((P.st.mode === 'text' ? P.st.ps : 1) - U.ps) * .08;
+  U.flash *= Math.exp(-dt * 5.5); U.aber *= Math.exp(-d * 3.4); if (U.aber < .004) U.aber = 0; U.glitch *= Math.exp(-d * 4); if (U.glitch < .02) U.glitch = 0;
+  if (d) P.step(ds); GL && GL.draw(clock.t / 1000); if (d) FX.step(ds);
+  // Kamera
+  cam.shake *= Math.exp(-dt * 7); const q = cam.shake; cam.tx = q * rnd(-1, 1); cam.ty = q * rnd(-1, 1); cam.rx += (-cam.my * 1.5 - cam.rx) * .06; cam.ry += (cam.mx * 2 - cam.ry) * .06;
+  ui.style.transform = `translate3d(${cam.tx.toFixed(2)}px,${cam.ty.toFixed(2)}px,${(U.pulse * 5).toFixed(2)}px) rotateX(${cam.rx.toFixed(3)}deg) rotateY(${cam.ry.toFixed(3)}deg) rotateZ(${(q * rnd(-.03, .03)).toFixed(3)}deg)`; $('#callouts').style.transform = `translate(${-cam.tx}px,${-cam.ty}px)`;
+  if (S.started && !ui.classList.contains('hidden')) {
+    setRoll(S.disp); S.rollP *= Math.exp(-dt * 8); S.rollF *= Math.exp(-dt * 2.2); const rs = $('#roll').style, f = S.rollF; rs.transform = `scale(${1 + S.rollP * .09 + U.pulse * .012})`; rs.setProperty('--rollc', Math.abs(f) < .03 ? 'var(--ink)' : `color-mix(in srgb, ${f > 0 ? UP : DOWN} ${Math.abs(f) * 100 | 0}%, #f3f1fb)`);
+    if (!S.ended && !S.done) { histAcc += ds; if (histAcc > .08 && d) { histAcc = 0; S.hist.push({ t: clock.t - S.t0, v: Math.max(150, S.disp) }); } }
+    txtAcc += dt; if (txtAcc > .06) { txtAcc = 0; posPanel(); const g = S.disp - START; $('#mult').textContent = '×' + num(S.disp / START); $('#profit').textContent = sgn(Math.abs(g) < .005 ? 0 : g) + ' €'; const hp = heatOf(Math.max(200, S.disp)); $('#cold').style.transform = `scaleY(${1 - hp})`; $('#mark').style.bottom = hp * 100 + '%'; document.querySelectorAll('#ticks span').forEach(e => e.classList.toggle('hit', S.disp >= +e.dataset.v - .01)); }
+    let mx = 0; for (const p of S.hist) if (p.v > mx) mx = p.v; EQ.hi += (Math.log(Math.max(420, mx * 1.3)) - EQ.hi) * k * .4;
+    if (!S.ended) { drawChart(d); drawEq($('#eq'), 1, EQ.hover); }
+    if (!S.scanLock && d && !S.ended) { S.scanAcc += d; if (S.scanAcc > .62) { S.scanAcc = rnd(-.3, .2); scanPush(); } }
+  }
+  if (S.ended && !$('#end').hidden) drawEq($('#eqEnd'), clamp((clock.t - S.endT - 500) / 2200, .01, 1), null, EQ.hi);
+}
+
+/* ---------- Aufbau ---------- */
+$('#ticks').innerHTML = [200, 500, 1000, 2000, 5000].map(v => `<span data-v="${v}" style="bottom:${heatOf(v) * 100}%">${num(v, 0)} €</span>`).join('');
+$('#tape').innerHTML = (h => h + h)(COINS.map(c => { const v = Math.random() < .3 ? -rnd(3, 70) : rnd(4, 620); return `<span>${c.e} $${c.t}<em class="${v < 0 ? 'down' : 'up'}">${sgn(v, 0)} %</em></span>`; }).join(''));
+for (let i = 0; i < 20; i++) scanPush(true);
+resize(); P.text('200 €', .5, .38, .5); setRoll(START); requestAnimationFrame(frame);
+</script>
+</body>
+</html>
